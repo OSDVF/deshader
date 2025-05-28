@@ -19,7 +19,7 @@
 const std = @import("std");
 const builtin = @import("builtin");
 const positron = @import("positron");
-const serve = @import("serve");
+const httpz = @import("httpz");
 const common = @import("common");
 const options = @import("options");
 const extended_wv = @import("extended_wv.zig");
@@ -89,22 +89,17 @@ pub fn getProductJson(allocator: std.mem.Allocator, https: bool, srv_authority: 
 }
 
 /// Inserts correct authorities into product.json
-fn productJsonHandler(_: *positron.Provider, r: *positron.Provider.Route, c: *serve.http.Context) positron.Provider.Route.Error!void {
-    const commands_url: [*:0]u8 = @alignCast(@ptrCast(r.context));
+fn productJsonHandler(_: *Provider.WrappedHandler, req: *httpz.Request, res: *httpz.Response) !void {
+    const commands_url: [*:0]const u8 = @alignCast(@ptrCast(req.route_data));
     // Generate product.json according to current settings
-    const srv_authority = c.request.headers.get("Host") orelse "127.0.0.1:" ++ common.default_editor_port;
-    const product_config = getProductJson(common.allocator, c.ssl != null, srv_authority, if (commands_url[0] != 0)
+    const srv_authority = req.header("Host") orelse "127.0.0.1:" ++ common.default_editor_port;
+    const product_config = try getProductJson(res.arena, false, srv_authority, if (commands_url[0] != 0)
         std.mem.span(commands_url)
     else
-        null) catch |e| {
-        log.err("Failed to generate product.json: {}", .{e});
-        return positron.Provider.Route.Error.Unknown;
-    };
-    defer common.allocator.free(product_config);
-    try c.response.setHeader("Content-Type", "application/json");
-    try c.response.setHeader("Cache-Control", "max-age=1800, public");
-    const w = try c.response.writer();
-    try w.writeAll(product_config);
+        null);
+    res.header("Content-Type", "application/json");
+    res.header("Cache-Control", "max-age=1800, public");
+    res.body = product_config;
 }
 
 var provide_thread: ?std.Thread = null;
@@ -123,7 +118,8 @@ fn resolveMime(path: String) String {
     };
 }
 
-fn decompress(provider: *positron.Provider, comptime file: String, dll_path: String, compressed_or_content: anytype) ![]u8 {
+fn decompress(allocator: std.mem.Allocator, comptime file: String, dll_path: String, compressed_or_content: anytype) ![]u8 {
+    const max_file_size = 20 * 1024 * 1024;
     const f_address = file[options.editor_dir.len..];
     if (builtin.mode == .Debug) {
         var dll_dir: ?std.fs.Dir = if (builtin.mode == .Debug) if (std.fs.path.dirname(dll_path)) |d|
@@ -133,52 +129,57 @@ fn decompress(provider: *positron.Provider, comptime file: String, dll_path: Str
         defer if (dll_dir) |*d| d.close();
         const handle = try if (dll_dir) |d| d.openFile(options.editor_dir_relative ++ f_address, .{}) else std.fs.cwd().openFile(file, .{});
         defer handle.close();
-        return try handle.readToEndAlloc(provider.allocator, provider.max_file_size);
+        return try handle.readToEndAlloc(allocator, max_file_size);
     } else {
         var stream = std.io.fixedBufferStream(compressed_or_content);
         const reader = stream.reader();
         var decompressor = std.compress.zlib.decompressor(reader);
         var decompressed = decompressor.reader();
-        return try decompressed.readAllAlloc(provider.allocator, provider.max_file_size);
+        return try decompressed.readAllAlloc(allocator, max_file_size);
     }
 }
 
-fn addCacheHeaders(_: *positron.Provider, _: ?*positron.Provider.Route, c: *serve.http.Context) positron.Provider.Route.Error!void {
-    if (std.ascii.indexOfIgnoreCase(c.request.url, "deshader-vscode/dist") != null) {
-        try c.response.setHeader("Cache-Control", "max-age=0, public");
-    } else try c.response.setHeader("Cache-Control", "max-age=1800, public");
-}
+const Handler = struct {
+    fn additionalHandler(_: *positron.Provider(@This()), req: *httpz.Request, res: *httpz.Response) void {
+        if (std.ascii.indexOfIgnoreCase(req.url.path, "deshader-vscode/dist") != null) {
+            res.header("Cache-Control", "max-age=0, public");
+        } else res.header("Cache-Control", "max-age=1800, public");
+    }
 
-fn addDeflateHeaders(p: *positron.Provider, r: ?*positron.Provider.Route, c: *serve.http.Context) positron.Provider.Route.Error!void {
-    try c.response.setHeader("Content-Encoding", "deflate");
-    try addCacheHeaders(p, r, c);
-}
+    fn addDeflateHeaders(_: *positron.Provider(@This()), _: *httpz.Request, res: *httpz.Response) void {
+        res.header("Content-Encoding", "deflate");
+    }
+};
+
+const Provider = positron.Provider(Handler);
+
 const ext_js_address = "/deshader-vscode/dist/extension.js";
 // basicaly a HTTP server
-pub fn createEditorProvider(port: u16, commands_uri: ?String, lsp_host: ?String) !*positron.Provider {
-    var provider = try positron.Provider.create(common.allocator, port);
-    provider.allowed_origins = std.BufSet.init(provider.allocator);
-    provider.additional_handler = &addCacheHeaders;
+pub fn createEditorProvider(port: u16, commands_uri: ?String, lsp_host: ?String) !*Provider {
+    var provider = try Provider.create(common.allocator, .{ .port = port }, .{}, .{});
+    const allocator = provider.arena.allocator();
+    provider.server.handler.allowed_origins = std.BufSet.init(allocator);
 
     inline for (.{ "localhost", "127.0.0.1" }) |origin| {
         const concatOrigin = try std.fmt.allocPrint(
-            provider.allocator,
-            "{s}://{s}:{d}",
-            .{ if (provider.server.bindings.getLast().tls == null) "http" else "https", origin, port },
+            allocator,
+            "http://{s}:{d}",
+            .{ origin, port },
         );
-        defer provider.allocator.free(concatOrigin);
-        try provider.allowed_origins.?.insert(concatOrigin);
+        defer allocator.free(concatOrigin);
+        try provider.server.handler.allowed_origins.?.insert(concatOrigin);
     }
-    const dll_path = if (builtin.mode == .Debug) try resolveSelfDllTarget(provider.allocator) else "";
 
-    defer if (builtin.mode == .Debug) provider.allocator.free(dll_path);
+    const dll_path = if (builtin.mode == .Debug) try resolveSelfDllTarget(allocator) else "";
+
+    defer if (builtin.mode == .Debug) allocator.free(dll_path);
     if (builtin.mode == .Debug) {
         // Let the provider read the files at runtime in debug mode
-        const editor_dir_path = try std.fs.path.join(provider.allocator, if (std.fs.path.dirname(dll_path)) |d|
+        const editor_dir_path = try std.fs.path.join(allocator, if (std.fs.path.dirname(dll_path)) |d|
             &.{ d, options.editor_dir_relative }
         else
             &.{options.editor_dir});
-        try provider.embedded.append(positron.Provider.EmbedDir{ .address = "/", .path = editor_dir_path, .resolveMime = &resolveMime });
+        try provider.dir.embedded.append(.{ .address = "/", .path = editor_dir_path, .resolveMime = &resolveMime });
     }
     inline for (options.files) |file| {
         @setEvalBranchQuota(5000);
@@ -196,57 +197,60 @@ pub fn createEditorProvider(port: u16, commands_uri: ?String, lsp_host: ?String)
         // assume all paths start with `options.editor_dir`
         const compressed_or_content = if (builtin.mode != .Debug) @embedFile(file);
         if (std.ascii.eqlIgnoreCase(f_address, ext_js_address)) {
-            const decompressed_data = try decompress(provider, file, dll_path, compressed_or_content);
-            defer provider.allocator.free(decompressed_data);
+            const decompressed_data = try decompress(allocator, file, dll_path, compressed_or_content);
+            defer allocator.free(decompressed_data);
             // Inject editor config into Deshader extension
             // Construct editor base url and config JSON
             if (lsp_host != null or commands_uri != null) {
-                const json = try std.json.stringifyAlloc(provider.allocator, .{
+                const json = try std.json.stringifyAlloc(allocator, .{
                     .commands = commands_uri,
                     .lsp = lsp_host,
                 }, .{});
 
-                defer provider.allocator.free(json);
-                const editor_config = try std.fmt.allocPrint(provider.allocator,
+                defer allocator.free(json);
+                const editor_config = try std.fmt.allocPrint(allocator,
                     \\{s}
                     \\globalThis.deshader={s}
                 ++ "", .{ decompressed_data, json });
                 _ = try provider.addContentNoAlloc(f_address, mime_type, editor_config);
             } else if (builtin.mode != .Debug) {
-                const handler = try provider.addContentNoAlloc(f_address, mime_type, compressed_or_content);
-                handler.additional_handler = &addDeflateHeaders;
+                const context = try provider.addContentNoAlloc(f_address, mime_type, compressed_or_content);
+                context.additional_handler = &Handler.addDeflateHeaders;
             }
         } else if (builtin.mode != .Debug) {
-            const handler = try provider.addContentNoAlloc(f_address, mime_type, compressed_or_content);
-            handler.additional_handler = &addDeflateHeaders;
+            const context = try provider.addContentNoAlloc(f_address, mime_type, compressed_or_content);
+            context.additional_handler = &Handler.addDeflateHeaders;
         }
     }
 
-    const product_route = try provider.addRoute("/product.json");
-    const comm: [*:0]u8 = (try provider.allocator.dupeZ(u8, commands_uri orelse "")).ptr;
-    product_route.context = @constCast(@ptrCast(comm));
-    product_route.handler = &productJsonHandler;
+    const comm: [*:0]u8 = (try allocator.dupeZ(u8, commands_uri orelse "")).ptr;
+    try provider.router.tryGet("/product.json", productJsonHandler, .{ .data = comm });
 
-    inline for (.{ "/run", "/browseFile", "/browseDirectory", "/isRunning", "/terminate" }) |command| {
-        var route = try provider.addRoute(command);
-        route.handler = &rpcHandler;
+    inline for (
+        .{
+            .{ "/run", run },
+            .{ "/browseFile", browseFile },
+            .{ "/browseDirectory", browseDirectory },
+            .{ "/isRunning", isRunning },
+            .{ "/terminate", terminate },
+        },
+    ) |command| {
+        try provider.router.tryGet(command[0], command[1], .{});
     }
 
-    provide_thread = try std.Thread.spawn(.{}, positron.Provider.run, .{provider});
+    provide_thread = try std.Thread.spawn(.{}, Provider.run, .{provider});
     provide_thread.?.setName("GUIServer") catch {};
     return provider;
 }
 
 pub const EditorProviderError = error{ AlreadyRunning, NotRunning };
 
-pub var global_provider: ?*positron.Provider = null;
+pub var global_provider: ?*Provider = null;
 // SAFETY: assigned by the serverStart function
 var base_url: ZString = undefined;
 pub fn serverStart(port: u16, commands_url: ?String, lsp_host: ?String) !void {
     if (global_provider != null) {
-        for (global_provider.?.server.bindings.items) |binding| {
-            log.err("GUI server already running on port {d}", .{binding.port});
-        }
+        log.err("GUI server already running on port {?d}", .{global_provider.?.server.config.port});
         return error.AlreadyRunning;
     }
     global_provider = try createEditorProvider(port, commands_url, lsp_host);
@@ -258,15 +262,6 @@ pub fn serverStart(port: u16, commands_url: ?String, lsp_host: ?String) !void {
 
 pub fn serverStop() EditorProviderError!void {
     if (global_provider) |p| {
-        if (builtin.mode == .Debug) p.allocator.free(p.embedded.items[0].path);
-        for (p.routes.items) |r| {
-            if (std.mem.endsWith(u8, r.prefix, "/product.json")) {
-                p.allocator.free(std.mem.span(@as([*:0]u8, @ptrCast(r.context))));
-            } else if (std.mem.endsWith(u8, r.prefix, ext_js_address)) {
-                const handler: *positron.Provider.ContentHandler = r.getContext(positron.Provider.ContentHandler);
-                p.allocator.free(handler.contents);
-            }
-        }
         p.destroy();
         provide_thread.?.join();
         common.allocator.destroy(p);
@@ -346,7 +341,7 @@ pub fn editorShow(port: u16, commands_host: ?String, lsp_host: ?String) !void {
                     if (common.process.wailNoFailReport(&gui_process.?)) |term| {
                         if (term == .Exited and term.Exited == 0) {
                             if (global_provider) |gp| {
-                                gp.allocator.free(base_url);
+                                gp.arena.deinit();
                             }
                         }
                     }
@@ -365,9 +360,6 @@ pub fn editorTerminate() !void {
             state.view.terminate();
         } else {
             try std.posix.kill(p.id, std.posix.SIG.TERM);
-        }
-        if (global_provider) |pr| {
-            pr.allocator.free(base_url);
         }
         log.debug("Editor terminated", .{});
     } else {
@@ -458,77 +450,74 @@ fn resolveSelfDllTarget(allocator: std.mem.Allocator) !String {
     return self;
 }
 
-/// Used to reply to request from the extension inside Deshader Editor
-fn rpcHandler(p: *positron.Provider, r: *positron.Provider.Route, c: *serve.http.Context) positron.Provider.Route.Error!void {
-    const Reject = struct {
-        http: *serve.http.Context,
+//
+// RPC handlers
+// Used to reply to request from the extension inside Deshader Editor
+//
 
-        fn reject(self: *const @This(), err: anytype) !void {
-            if (!self.http.response.is_writing_body) {
-                try self.http.response.setHeader("Content-Type", "text/plain");
-                try self.http.response.setStatusCode(.bad_request);
-            }
-            var w = try self.http.response.writer();
-            if (@typeInfo(@TypeOf(err)) == .error_set) {
-                try w.print("Error: {}", .{err});
-            } else {
-                try w.writeAll(err);
-            }
+fn browseDirectory(_: *Provider.WrappedHandler, _: *httpz.Request, res: *httpz.Response) !void {
+    if (extended_wv.browseDirectory(&state, "")) |result| {
+        defer std.heap.raw_c_allocator.free(result);
+        res.body = try std.json.stringifyAlloc(res.arena, result, .{});
+    }
+}
+
+fn browseFile(_: *Provider.WrappedHandler, _: *httpz.Request, res: *httpz.Response) !void {
+    if (extended_wv.browseFile(&state, "")) |result| {
+        defer std.heap.raw_c_allocator.free(result);
+        res.body = try std.json.stringifyAlloc(res.arena, result, .{});
+    }
+}
+
+fn isRunning(_: *Provider.WrappedHandler, _: *httpz.Request, res: *httpz.Response) !void {
+    res.body = if (state.running) "true" else "false";
+}
+
+fn run(handler: *Provider.WrappedHandler, req: *httpz.Request, res: *httpz.Response) !void {
+    var args = try common.argsFromFullCommand(res.arena, req.url.path);
+    defer if (args) |*a| a.deinit(res.arena);
+    if (state.running) {
+        return reject(res, "Multiple subprocesses are not supported");
+    }
+    if (args) |a| {
+        const argv = std.json.parseFromSlice([]String, res.arena, a.get("argv").?, .{}) catch |e| return reject(res, e);
+        defer argv.deinit();
+        const env = if (a.get("env")) |e|
+            std.json.parseFromSlice(std.json.ArrayHashMap(String), res.arena, e, .{}) catch |er| return reject(res, er)
+        else
+            null;
+        defer if (env) |e| e.deinit();
+        var sanitized_env = if (env) |e| e.value else std.json.ArrayHashMap(String){};
+        try sanitized_env.map.put(res.arena, common.env_prefix ++ "GUI", "false"); // To not run multiple GUIs
+        if (!common.nullOrEmpty(common.env.get(common.env_prefix ++ "LSP"))) {
+            try sanitized_env.map.put(res.arena, common.env_prefix ++ "LSP", ""); // To not run multiple LSPs
         }
-    };
-    const reject = Reject{ .http = c };
 
-    var args = try common.argsFromFullCommand(p.allocator, c.request.url);
-    defer if (args) |*a| a.deinit(p.allocator);
-    if (std.mem.endsWith(u8, r.prefix, "run")) {
-        if (state.running) {
-            return reject.reject("Multiple subprocesses are not supported");
-        }
-        if (args) |a| {
-            const argv = std.json.parseFromSlice([]String, p.allocator, a.get("argv").?, .{}) catch |e| return reject.reject(e);
-            defer argv.deinit();
-            const env = if (a.get("env")) |e|
-                std.json.parseFromSlice(std.json.ArrayHashMap(String), p.allocator, e, .{}) catch |er| return reject.reject(er)
-            else
-                null;
-            defer if (env) |e| e.deinit();
-            var sanitized_env = if (env) |e| e.value else std.json.ArrayHashMap(String){};
-            try sanitized_env.map.put(p.allocator, common.env_prefix ++ "GUI", "false"); // To not run multiple GUIs
-            if (!common.nullOrEmpty(common.env.get(common.env_prefix ++ "LSP"))) {
-                try sanitized_env.map.put(p.allocator, common.env_prefix ++ "LSP", ""); // To not run multiple LSPs
-            }
-
-            state.run(argv.value, a.get("directory") orelse "", sanitized_env) catch |er| return reject.reject(er);
-            var w = try c.response.writer();
-            try w.print("{}", .{state.target.id});
-            // Because the subprocess inherited the socket, we need to close it here
-            std.posix.shutdown(c.socket.internal, .both) catch |err| {
+        state.run(argv.value, a.get("directory") orelse "", sanitized_env) catch |er| return reject(res, er);
+        var w = res.writer();
+        try w.print("{}", .{state.target.id});
+        // Because the subprocess inherited the socket, we need to close it here
+        if (handler.provider().server._listener) |socket| {
+            std.posix.shutdown(socket, .both) catch |err| {
                 log.err("Failed to shutdown socket: {}", .{err});
-                return reject.reject(err);
+                return reject(res, err);
             };
         }
-    } else if (std.mem.endsWith(u8, r.prefix, "browseFile")) {
-        const result = extended_wv.browseFile(&state, "");
-        if (result) |res| {
-            defer std.heap.raw_c_allocator.free(res);
-            const j = try std.json.stringifyAlloc(p.allocator, res, .{});
-            defer p.allocator.free(j);
-            var w = try c.response.writer();
-            try w.writeAll(j);
-        }
-    } else if (std.mem.endsWith(u8, r.prefix, "browseDirectory")) {
-        const result = extended_wv.browseDirectory(&state, "");
-        if (result) |res| {
-            defer std.heap.raw_c_allocator.free(res);
-            const j = try std.json.stringifyAlloc(p.allocator, res, .{});
-            defer p.allocator.free(j);
-            var w = try c.response.writer();
-            try w.writeAll(j);
-        }
-    } else if (std.mem.endsWith(u8, r.prefix, "terminate")) {
-        state.terminateTarget();
-    } else if (std.mem.endsWith(u8, r.prefix, "isRunning")) {
-        var w = try c.response.writer();
-        try w.writeAll(if (state.running) "true" else "false");
+    }
+}
+
+fn terminate(_: *Provider.WrappedHandler, _: *httpz.Request, _: *httpz.Response) !void {
+    state.terminateTarget();
+}
+
+fn reject(res: *httpz.Response, err: anytype) !void {
+    res.header("Content-Type", "text/plain");
+    res.status = @intFromEnum(std.http.Status.bad_request);
+
+    var w = res.writer();
+    if (@typeInfo(@TypeOf(err)) == .error_set) {
+        try w.print("Error: {}", .{err});
+    } else {
+        try w.writeAll(err);
     }
 }

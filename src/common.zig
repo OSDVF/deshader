@@ -336,7 +336,7 @@ pub fn oneStartsWithOtherNotEqual(a: String, b: String) bool {
 }
 
 pub const ArgumentsMap = std.StringHashMapUnmanaged(String);
-pub fn queryToArgsMap(allocato: std.mem.Allocator, query: []u8) !ArgumentsMap {
+pub fn queryToArgsMap(allocato: std.mem.Allocator, query: []const u8) !ArgumentsMap {
     var list = ArgumentsMap{};
     var iterator = std.mem.splitScalar(u8, query, '&');
     while (iterator.next()) |arg| {

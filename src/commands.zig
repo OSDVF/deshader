@@ -16,8 +16,8 @@
 const std = @import("std");
 const builtin = @import("builtin");
 const positron = @import("positron");
-const serve = @import("serve");
 const websocket = @import("websocket");
+const httpz = @import("httpz");
 
 const analyzer = @import("glsl_analyzer");
 const common = @import("common");
@@ -31,7 +31,6 @@ const instruments = @import("services/instruments.zig");
 
 const String = []const u8;
 const CString = [*:0]const u8;
-const Route = positron.Provider.Route;
 const logParsing = false;
 
 pub const setting_vars = struct {
@@ -46,6 +45,144 @@ pub var instance: ?*MutliListener = null;
 
 pub const MutliListener = struct {
     const ArgumentsMap = common.ArgumentsMap;
+    const Command = struct {
+        r: ReturnType,
+        a: usize,
+        c: *const anyopaque,
+        free: ?*const anyopaque,
+
+        fn dispatch(target_command: Command, context: anytype, command_name: String, query: String, body: String, handle: anytype) !void {
+            var echo = command_name;
+            var parsed_args: ?ArgumentsMap = if (query.len > 0) try common.queryToArgsMap(common.allocator, query) else null;
+            defer if (parsed_args) |*a| {
+                a.deinit(common.allocator);
+            };
+            if (parsed_args) |a| if (a.get("seq")) |seq| {
+                echo = seq;
+            };
+
+            try switch (target_command.r) {
+                .Void => switch (target_command.a) {
+                    0 => handle(
+                        context,
+                        @as(*const fn () anyerror!void, @alignCast(@ptrCast(target_command.c)))(),
+                        echo,
+                        @alignCast(@ptrCast(target_command.free)),
+                    ),
+                    1 => handle(
+                        context,
+                        @as(*const fn (?ArgumentsMap) anyerror!void, @alignCast(@ptrCast(target_command.c)))(parsed_args),
+                        echo,
+                        @alignCast(@ptrCast(target_command.free)),
+                    ),
+                    2 => handle(
+                        context,
+                        @as(*const fn (?ArgumentsMap, String) anyerror!void, @alignCast(@ptrCast(target_command.c)))(parsed_args, body),
+                        echo,
+                        @alignCast(@ptrCast(target_command.free)),
+                    ),
+                    else => unreachable,
+                },
+                .String => switch (target_command.a) {
+                    0 => handle(
+                        context,
+                        @as(*const fn () anyerror!String, @alignCast(@ptrCast(target_command.c)))(),
+                        echo,
+                        @alignCast(@ptrCast(target_command.free)),
+                    ),
+                    1 => handle(
+                        context,
+                        @as(*const fn (?ArgumentsMap) anyerror!String, @alignCast(@ptrCast(target_command.c)))(parsed_args),
+                        echo,
+                        @alignCast(@ptrCast(target_command.free)),
+                    ),
+                    2 => handle(
+                        context,
+                        @as(*const fn (?ArgumentsMap, String) anyerror!String, @alignCast(@ptrCast(target_command.c)))(parsed_args, body),
+                        echo,
+                        @alignCast(@ptrCast(target_command.free)),
+                    ),
+                    else => unreachable,
+                },
+                .CStringArray => switch (target_command.a) {
+                    0 => handle(
+                        context,
+                        @as(*const fn () anyerror![]const CString, @alignCast(@ptrCast(target_command.c)))(),
+                        echo,
+                        @alignCast(@ptrCast(target_command.free)),
+                    ),
+                    1 => handle(
+                        context,
+                        @as(*const fn (?ArgumentsMap) anyerror![]const CString, @alignCast(@ptrCast(target_command.c)))(parsed_args),
+                        echo,
+                        @alignCast(@ptrCast(target_command.free)),
+                    ),
+                    2 => handle(
+                        context,
+                        @as(*const fn (?ArgumentsMap, String) anyerror![]const CString, @alignCast(@ptrCast(target_command.c)))(parsed_args, body),
+                        echo,
+                        @alignCast(@ptrCast(target_command.free)),
+                    ),
+                    else => unreachable,
+                },
+                .StringArray => switch (target_command.a) {
+                    0 => handle(
+                        context,
+                        @as(*const fn () anyerror![]const String, @alignCast(@ptrCast(target_command.c)))(),
+                        echo,
+                        @alignCast(@ptrCast(target_command.free)),
+                    ),
+                    1 => handle(
+                        context,
+                        @as(*const fn (?ArgumentsMap) anyerror![]const String, @alignCast(@ptrCast(target_command.c)))(parsed_args),
+                        echo,
+                        @alignCast(@ptrCast(target_command.free)),
+                    ),
+                    2 => handle(
+                        context,
+                        @as(*const fn (?ArgumentsMap, String) anyerror![]const String, @alignCast(@ptrCast(target_command.c)))(parsed_args, body),
+                        echo,
+                        @alignCast(@ptrCast(target_command.free)),
+                    ),
+                    else => unreachable,
+                },
+                .StatusCode => switch (target_command.a) {
+                    0 => handle(
+                        context,
+                        @as(*const fn () anyerror!std.http.Status, @alignCast(@ptrCast(target_command.c)))(),
+                        echo,
+                        @alignCast(@ptrCast(target_command.free)),
+                    ),
+                    1 => handle(
+                        context,
+                        @as(*const fn (?ArgumentsMap) anyerror!std.http.Status, @alignCast(@ptrCast(target_command.c)))(parsed_args),
+                        echo,
+                        @alignCast(@ptrCast(target_command.free)),
+                    ),
+                    2 => handle(
+                        context,
+                        @as(*const fn (?ArgumentsMap, String) anyerror!std.http.Status, @alignCast(@ptrCast(target_command.c)))(
+                            parsed_args,
+                            body,
+                        ),
+                        echo,
+                        @alignCast(@ptrCast(target_command.free)),
+                    ),
+                    else => unreachable,
+                },
+            };
+        }
+
+        pub const ReturnType = enum {
+            Void,
+            String,
+            CStringArray,
+            StringArray,
+            StatusCode,
+        };
+    };
+
+    const Provider = positron.Provider(Handler);
     pub const Config = struct {
         protocol: enum {
             WS,
@@ -57,7 +194,7 @@ pub const MutliListener = struct {
     const json_options = std.json.StringifyOptions{ .whitespace = .minified, .emit_null_optional_fields = false };
 
     // various command providers
-    http: ?*positron.Provider = null,
+    http: ?*Provider = null,
     // TODO make this array safe with mutex
     // SAFETY: private variable assigned in the `start()` function
     ws: std.ArrayList(*websocket.Conn) = undefined,
@@ -135,24 +272,17 @@ pub const MutliListener = struct {
         for (http_configs.items) |http_config| { // TODO select interface to run on
             DeshaderLog.info("Starting HTTP listener on {s}:{d} from {s}", .{ http_config.host, http_config.port, common.selfExePath() catch "?" });
 
-            self.http = try positron.Provider.create(self.provider_arena.allocator(), http_config.port);
+            self.http = try Provider.create(self.provider_arena.allocator(), .{ .port = http_config.port }, .{}, .{});
             errdefer {
                 self.http.?.destroy();
                 self.http = null;
             }
             some_started = true;
 
-            self.http.?.not_found_text = "Unknown command";
+            self.http.?.handler.not_found_text = "Unknown command";
 
-            inline for (@typeInfo(commands).@"struct".decls) |function| {
-                const command = @field(commands, function.name);
-                _ = try self.addHTTPCommand("/" ++ function.name, command, if (@hasDecl(free_funcs, function.name))
-                    @field(free_funcs, function.name)
-                else
-                    null);
-            }
             self.provide_thread = try std.Thread.spawn(.{ .allocator = common.allocator }, struct {
-                fn wrapper(provider: *positron.Provider) void {
+                fn wrapper(provider: *Provider) void {
                     provider.run() catch |err| {
                         DeshaderLog.err("Error while providing HTTP commands: {any}", .{err});
                     };
@@ -207,160 +337,111 @@ pub const MutliListener = struct {
     //
     // Implement various command backends
     //
-    pub fn addHTTPCommand(self: *@This(), comptime name: String, command: anytype, freee: ?*const anyopaque) !*@This() {
-        const route = try self.http.?.addRoute(name);
-        const command_route = struct {
-            // SAFETY: must be initialized in the outer `addHTTPCommand()` function
-            var comm: *const @TypeOf(command) = undefined;
-            var free: ?*const fn (@typeInfo(@TypeOf(command)).@"fn".return_type.?) void = null;
-            // SAFETY: assigned in `wrapper()`
-            var writer: serve.http.Response.Writer = undefined;
-            fn log(level: std.log.Level, scope: String, message: String) void {
-                const result = std.fmt.allocPrint(common.allocator, "{s} ({s}): {s}", .{ scope, @tagName(level), message }) catch return;
-                defer common.allocator.free(result);
-                writer.writeAll(result) catch |err| {
-                    var listener_was_set = false;
-                    if (logging.log_listener == log) {
-                        logging.log_listener = null;
-                        listener_was_set = true;
-                    }
-                    defer if (listener_was_set) {
-                        logging.log_listener = log;
-                    };
-                    DeshaderLog.err("Error while logging into response: {any}", .{err});
-                };
-            }
+    const Handler = struct {
+        // SAFETY: assigned hopefully before use in `action()`
+        var writer: httpz.Response.Writer = undefined;
 
-            fn wrapper(provider: *positron.Provider, _: *Route, context: *serve.http.Context) Route.Error!void {
-                if (setting_vars.logIntoResponses) {
-                    writer = try context.response.writer();
-                    logging.log_listener = log;
-                } else {
+        fn log(level: std.log.Level, scope: String, message: String) void {
+            const result = std.fmt.allocPrint(common.allocator, "{s} ({s}): {s}", .{ scope, @tagName(level), message }) catch return;
+            defer common.allocator.free(result);
+            writer.writeAll(result) catch |err| {
+                var listener_was_set = false;
+                if (logging.log_listener == log) {
                     logging.log_listener = null;
+                    listener_was_set = true;
                 }
-                const return_type = @typeInfo(@TypeOf(command)).@"fn".return_type.?;
-                const error_union = @typeInfo(return_type).error_union;
-
-                const result_or_err = switch (@typeInfo(@TypeOf(command)).@"fn".params.len) {
-                    0 => comm(),
-                    1 => blk: {
-                        const url = try provider.allocator.dupe(u8, context.request.url);
-                        defer provider.allocator.free(url);
-                        var args = try common.argsFromFullCommand(provider.allocator, url);
-                        defer if (args) |*a| {
-                            a.deinit(provider.allocator);
-                        };
-                        break :blk comm(args);
-                    },
-                    2 => blk: {
-                        const url = try provider.allocator.dupe(u8, context.request.url);
-                        defer provider.allocator.free(url);
-                        var args = try common.argsFromFullCommand(provider.allocator, url);
-                        defer if (args) |*a| {
-                            a.deinit(provider.allocator);
-                        };
-                        var reader = try context.request.reader();
-                        const body = reader.readAllAlloc(provider.allocator, 10_000_000) catch |err| switch (err) {
-                            error.StreamTooLong => return Route.Error.OutOfMemory,
-                            error.ConnectionTimedOut => return Route.Error.InputOutput,
-                            error.SocketNotBound => return Route.Error.InputOutput,
-                            else => |e| return e,
-                        };
-                        defer provider.allocator.free(body);
-                        break :blk comm(args, body);
-                    },
-                    else => @compileError("Command " ++ @typeName(comm) ++
-                        " has invalid number of arguments. First is state. Further only none, parameters and body are available."),
+                defer if (listener_was_set) {
+                    logging.log_listener = log;
                 };
-
-                defer if (free) |f| f(result_or_err);
-                if (result_or_err) |result| { //swith on result of running the command
-                    switch (error_union.payload) {
-                        void => {},
-                        String => {
-                            if (!setting_vars.logIntoResponses) {
-                                try context.response.setStatusCode(.accepted);
-                                writer = try context.response.writer();
-                            }
-                            try writer.writeAll(result);
-                            try writer.writeByte('\n'); //Alwys add a newline to the end
-                        },
-                        []const String => {
-                            if (!setting_vars.logIntoResponses) {
-                                try context.response.setStatusCode(.accepted);
-                                writer = try context.response.writer();
-                            }
-                            for (result) |line| {
-                                try writer.writeAll(line);
-                                try writer.writeByte('\n'); //Alwys add a newline to the end
-                            }
-                        },
-                        serve.http.StatusCode => try context.response.setStatusCode(result),
-                        else => unreachable,
-                    }
-                } else |err| {
-                    if (@TypeOf(err) == Route.Error) { // TODO: does this really check if the error is one of the target union?
-                        return err;
-                    }
-                    if (!setting_vars.logIntoResponses) {
-                        try context.response.setStatusCode(.internal_server_error);
-                        writer = try context.response.writer();
-                    }
-
-                    const fmt = "Error while executing command {s}: {} at\n{?}";
-                    const stack = if (setting_vars.stackTraces) blk: {
-                        const s = @errorReturnTrace();
-                        DeshaderLog.err(fmt, .{ name, err, s });
-                        break :blk s;
-                    } else &common.null_trace;
-
-                    const result = try std.fmt.allocPrint(provider.allocator, fmt, .{ name, err, stack });
-                    defer provider.allocator.free(result);
-                    DeshaderLog.err("{s}", .{result});
-                    try writer.writeAll(result);
-                    try writer.writeByte('\n'); //Alwys add a newline to the end
-                }
-            }
-        };
-        command_route.comm = command;
-        command_route.free = @alignCast(@ptrCast(freee));
-        route.handler = command_route.wrapper;
-        errdefer route.deinit();
-        return self;
-    }
-
-    const ws_commands = blk: {
-        const CommandReturnType = enum {
-            Void,
-            String,
-            CStringArray,
-            StringArray,
-            StatusCode,
-        };
-        const decls = @typeInfo(commands).@"struct".decls;
-        const comInfo = struct { r: CommandReturnType, a: usize, c: *const anyopaque, free: ?*const anyopaque };
-        var command_array: [decls.len]struct { String, comInfo } = undefined;
-        for (decls, 0..) |function, i| {
-            const command = @field(commands, function.name);
-            const return_type = @typeInfo(@TypeOf(command)).@"fn".return_type.?;
-            const error_union = @typeInfo(return_type).error_union;
-            command_array[i] = .{ function.name, comInfo{
-                .r = switch (error_union.payload) {
-                    void => CommandReturnType.Void,
-                    String => CommandReturnType.String,
-                    []const String => CommandReturnType.StringArray,
-                    []const CString => CommandReturnType.CStringArray,
-                    serve.http.StatusCode => CommandReturnType.StatusCode,
-                    else => @compileError("Command " ++ function.name ++
-                        " has invalid return type. Only void, string, string array, string set, and http status code are available."),
-                },
-                .a = @typeInfo(@TypeOf(command)).@"fn".params.len,
-                .c = &command,
-                .free = if (@hasDecl(free_funcs, function.name)) &@field(free_funcs, function.name) else null,
-            } };
+                DeshaderLog.err("Error while logging into response: {any}", .{err});
+            };
         }
-        const map = std.StaticStringMap(@TypeOf(command_array[0][1])).initComptime(command_array);
-        break :blk map;
+
+        pub fn handle(handler: *Provider.WrappedHandler, req: *httpz.Request, res: *httpz.Response) void {
+            const dispatchable_action = handler.provider.server._router.route(req.method, req.method_string, req.url.path, req.params);
+
+            var executor = Provider.Server.Executor{
+                .index = 0,
+                .req = &req,
+                .res = &res,
+                .handler = handler,
+                // SAFETY: assigned in the next if;
+                .middlewares = undefined,
+                .dispatchable_action = dispatchable_action,
+            };
+
+            _ = blk: {
+                if (dispatchable_action) |da| {
+                    req.route_data = da.data;
+                    executor.middlewares = da.middlewares;
+
+                    break :blk executor.next();
+                }
+                req.route_data = null;
+                executor.middlewares = handler.provider.server._middlewares;
+
+                break :blk handler.wrapped.action(req, res);
+            } catch |err| {
+                res.status = 500;
+                res.body = "Internal Server Error";
+                std.log.warn("httpz: unhandled exception for request: {s}\nErr: {}", .{ req.url.raw, err });
+            };
+        }
+
+        fn action(_: *Provider, req: *httpz.Request, res: *httpz.Response) !void {
+            if (setting_vars.logIntoResponses) {
+                writer = try res.writer();
+                logging.log_listener = log;
+            } else {
+                logging.log_listener = null;
+            }
+
+            const command_name = req.url.raw;
+
+            const command = commands.all_map.get(command_name) orelse {
+                res.status = std.http.Status.not_found;
+                res.body = res.writer.print("Command {s} does not exist", .{req.path});
+            };
+
+            const body = req.body() orelse "";
+
+            try command.dispatch(res, command_name, req.url.query, body, dispatch);
+        }
+
+        fn dispatch(res: *httpz.Response, result_or_error: anytype, command_echo: String, free: ?*const fn (@TypeOf(result_or_error)) void) !void {
+            defer if (free) |f| f(result_or_error);
+            if (result_or_error) |result| { //swith on result of running the command
+                switch (@TypeOf(result)) {
+                    void => {},
+                    String => {
+                        res.body = result;
+                        res.status = std.http.Status.accepted;
+                    },
+                    []const String => {
+                        res.status = std.http.Status.accepted;
+                        const response_writer = try res.writer();
+                        for (result) |line| {
+                            try response_writer.writeAll(line);
+                        }
+                    },
+                    std.http.Status => res.status = result,
+                    else => unreachable,
+                }
+            } else |err| {
+                res.status = std.http.Status.internal_server_error;
+
+                const fmt = "Error while executing command {s}: {} at\n{?}";
+                const stack = if (setting_vars.stackTraces) blk: {
+                    const s = @errorReturnTrace();
+                    DeshaderLog.err(fmt, .{ command_echo, err, s });
+                    break :blk s;
+                } else &common.null_trace;
+
+                const result = try std.fmt.allocPrint(res.arena, fmt, .{ command_echo, err, stack });
+                DeshaderLog.err("{s}", .{result});
+                res.body = result;
+            }
+        }
     };
 
     const WSHandler = struct {
@@ -423,9 +504,9 @@ pub const MutliListener = struct {
                             &.{ accepted, command_echo, "\n", flattened, "\n" },
                         );
                     },
-                    serve.http.StatusCode => {
+                    std.http.Status => {
                         try self.writeAll(.text, &.{
-                            try std.fmt.bufPrint(&http_code_buffer, "{d}", .{@as(serve.http.StatusCode, result)}),
+                            try std.fmt.bufPrint(&http_code_buffer, "{d}", .{@as(std.http.Status, result)}),
                             ": ",
                             @tagName(result),
                             "\n",
@@ -477,123 +558,8 @@ pub const MutliListener = struct {
             const query_d = try common.allocator.dupe(u8, query);
             defer common.allocator.free(query_d);
 
-            const target_command = ws_commands.get(command_name);
-            if (target_command) |tc| {
-                var parsed_args: ?ArgumentsMap = if (query.len > 0) try common.queryToArgsMap(common.allocator, query_d) else null;
-                defer if (parsed_args) |*a| {
-                    a.deinit(common.allocator);
-                };
-                if (parsed_args) |a| if (a.get("seq")) |seq| {
-                    request = seq;
-                };
-
-                try switch (tc.r) {
-                    .Void => switch (tc.a) {
-                        0 => handleInner(
-                            self,
-                            @as(*const fn () anyerror!void, @alignCast(@ptrCast(tc.c)))(),
-                            request,
-                            @alignCast(@ptrCast(tc.free)),
-                        ),
-                        1 => handleInner(
-                            self,
-                            @as(*const fn (?ArgumentsMap) anyerror!void, @alignCast(@ptrCast(tc.c)))(parsed_args),
-                            request,
-                            @alignCast(@ptrCast(tc.free)),
-                        ),
-                        2 => handleInner(
-                            self,
-                            @as(*const fn (?ArgumentsMap, String) anyerror!void, @alignCast(@ptrCast(tc.c)))(parsed_args, body),
-                            request,
-                            @alignCast(@ptrCast(tc.free)),
-                        ),
-                        else => unreachable,
-                    },
-                    .String => switch (tc.a) {
-                        0 => handleInner(
-                            self,
-                            @as(*const fn () anyerror!String, @alignCast(@ptrCast(tc.c)))(),
-                            request,
-                            @alignCast(@ptrCast(tc.free)),
-                        ),
-                        1 => handleInner(
-                            self,
-                            @as(*const fn (?ArgumentsMap) anyerror!String, @alignCast(@ptrCast(tc.c)))(parsed_args),
-                            request,
-                            @alignCast(@ptrCast(tc.free)),
-                        ),
-                        2 => handleInner(
-                            self,
-                            @as(*const fn (?ArgumentsMap, String) anyerror!String, @alignCast(@ptrCast(tc.c)))(parsed_args, body),
-                            request,
-                            @alignCast(@ptrCast(tc.free)),
-                        ),
-                        else => unreachable,
-                    },
-                    .CStringArray => switch (tc.a) {
-                        0 => handleInner(
-                            self,
-                            @as(*const fn () anyerror![]const CString, @alignCast(@ptrCast(tc.c)))(),
-                            request,
-                            @alignCast(@ptrCast(tc.free)),
-                        ),
-                        1 => handleInner(
-                            self,
-                            @as(*const fn (?ArgumentsMap) anyerror![]const CString, @alignCast(@ptrCast(tc.c)))(parsed_args),
-                            request,
-                            @alignCast(@ptrCast(tc.free)),
-                        ),
-                        2 => handleInner(
-                            self,
-                            @as(*const fn (?ArgumentsMap, String) anyerror![]const CString, @alignCast(@ptrCast(tc.c)))(parsed_args, body),
-                            request,
-                            @alignCast(@ptrCast(tc.free)),
-                        ),
-                        else => unreachable,
-                    },
-                    .StringArray => switch (tc.a) {
-                        0 => handleInner(
-                            self,
-                            @as(*const fn () anyerror![]const String, @alignCast(@ptrCast(tc.c)))(),
-                            request,
-                            @alignCast(@ptrCast(tc.free)),
-                        ),
-                        1 => handleInner(
-                            self,
-                            @as(*const fn (?ArgumentsMap) anyerror![]const String, @alignCast(@ptrCast(tc.c)))(parsed_args),
-                            request,
-                            @alignCast(@ptrCast(tc.free)),
-                        ),
-                        2 => handleInner(
-                            self,
-                            @as(*const fn (?ArgumentsMap, String) anyerror![]const String, @alignCast(@ptrCast(tc.c)))(parsed_args, body),
-                            request,
-                            @alignCast(@ptrCast(tc.free)),
-                        ),
-                        else => unreachable,
-                    },
-                    .StatusCode => switch (tc.a) {
-                        0 => handleInner(
-                            self,
-                            @as(*const fn () anyerror!serve.http.StatusCode, @alignCast(@ptrCast(tc.c)))(),
-                            request,
-                            @alignCast(@ptrCast(tc.free)),
-                        ),
-                        1 => handleInner(
-                            self,
-                            @as(*const fn (?ArgumentsMap) anyerror!serve.http.StatusCode, @alignCast(@ptrCast(tc.c)))(parsed_args),
-                            request,
-                            @alignCast(@ptrCast(tc.free)),
-                        ),
-                        2 => handleInner(
-                            self,
-                            @as(*const fn (?ArgumentsMap, String) anyerror!serve.http.StatusCode, @alignCast(@ptrCast(tc.c)))(parsed_args, body),
-                            request,
-                            @alignCast(@ptrCast(tc.free)),
-                        ),
-                        else => unreachable,
-                    },
-                };
+            if (commands.all_map.get(command_name)) |target_command| {
+                try target_command.dispatch(self, request, query_d, body, handleInner);
             } else {
                 DeshaderLog.warn("Command not found: {s}", .{command_name});
                 try self.conn.writeText("404: Command not found\n");
@@ -1569,6 +1535,32 @@ pub const MutliListener = struct {
         pub fn version() !String {
             return options.version;
         }
+
+        const all_map = blk: {
+            const decls = @typeInfo(commands).@"struct".decls;
+            var command_array: [decls.len]struct { String, Command } = undefined;
+            for (decls, 0..) |function, i| {
+                const command = @field(commands, function.name);
+                const return_type = @typeInfo(@TypeOf(command)).@"fn".return_type.?;
+                const error_union = @typeInfo(return_type).error_union;
+                command_array[i] = .{ function.name, Command{
+                    .r = switch (error_union.payload) {
+                        void => Command.ReturnType.Void,
+                        String => Command.ReturnType.String,
+                        []const String => Command.ReturnType.StringArray,
+                        []const CString => Command.ReturnType.CStringArray,
+                        std.http.Status => Command.ReturnType.StatusCode,
+                        else => @compileError("Command " ++ function.name ++
+                            " has invalid return type. Only void, string, string array, string set, and http status code are available."),
+                    },
+                    .a = @typeInfo(@TypeOf(command)).@"fn".params.len,
+                    .c = &command,
+                    .free = if (@hasDecl(free_funcs, function.name)) &@field(free_funcs, function.name) else null,
+                } };
+            }
+            const map = std.StaticStringMap(@TypeOf(command_array[0][1])).initComptime(command_array);
+            break :blk map;
+        };
     };
     const free_funcs = struct {
         fn stringArray(result: anyerror![]const String) void {

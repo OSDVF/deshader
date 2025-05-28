@@ -26,8 +26,6 @@ pub const Options = struct {
     system_glew: bool,
     system_glfw: bool,
     system_glslang: bool,
-    system_nfd: bool,
-    system_wolfssl: bool,
     traces: bool,
     triplet: []const u8,
     valgrind: bool,

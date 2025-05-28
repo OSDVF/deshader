@@ -5,10 +5,6 @@
     "dependencies": [
       "glew",
       "opengl",
-      "glfw3",
-      "wolfssl",
-      "glslang-no-hlsl",
-      "nativefiledialog",
-      "vulkan"
+      "glfw3"
     ]
   }

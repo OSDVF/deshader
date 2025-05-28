@@ -4,12 +4,36 @@
     .version = "0.0.1",
     .paths = .{
         "src",
+        "bootstrap",
         "libs",
         "editor",
         "build.zig",
         "build.zig.zon",
     },
     .dependencies = .{
+        .glslang = .{
+            .url = "git+https://github.com/Games-by-Mason/glslang-zig.git#4d2877072dc0ebb97698e6620a59e55ef3f367ce",
+            .hash = "glslang-1.4.309-eMn68Pu-CQBK98WlBPbet0hMUVM2hNWdVP4mKn1hNsD-",
+        },
+        .httpz = .{
+            .url = "git+https://github.com/karlseguin/http.zig#bf66b28690967fec187bc3074ebdd2cf748e172e",
+            .hash = "httpz-0.0.0-PNVzrDm1BgBS1NqfP2uTPocAxDSTjZNJKr41Q_S63cFB",
+        },
+        .nativefiledialog_extended = .{
+            .url = "git+https://github.com/allyourcodebase/nativefiledialog-extended.git#dd47ba4b99b85c78f30a8faca0518ed913268c0a",
+            .hash = "nativefiledialog_extended-1.2.1-2-_pDry5gcAAA701XtymPdScWmrLQ5Zuw9yZYm_bxp7DkQ",
+        },
+        .positron = .{
+            .path = "libs/positron",
+        },
+        .vulkan_zig = .{
+            .url = "git+https://github.com/tiawl/vulkan.zig.git#1f2390383b82036637435ee93ac350c577648216",
+            .hash = "vulkan_zig-1.0.0-p2wg3sy4FAGX1qnXVriubyCLSZmhviahFTr3jHEwbOM7",
+        },
+        .websocket = .{
+            .url = "https://github.com/karlseguin/websocket.zig/archive/7c3f1149bffcde1dec98dea88a442e2b580d750a.tar.gz",
+            .hash = "websocket-0.1.0-ZPISdXNIAwCXG7oHBj4zc1CfmZcDeyR6hfTEOo8_YI4r",
+        },
         .zig_glfw = .{
             .url = "git+https://github.com/OSDVF/zig-glfw.git#23ac1e5803e5f3bcd92db3d7c89c777b69f2acbe",
             .hash = "zig_glfw-0.2.0-Jti4u7AXBQBd-VSsL7sB-tn_Lp7Nvk-_L-uTHpjNiaPk",
@@ -17,14 +41,6 @@
         .zigglgen = .{
             .url = "git+https://github.com/castholm/zigglgen.git#d5f381759825ee0bac29bc294d47aa05be4ab7b5",
             .hash = "zigglgen-0.4.0-bmyqLX_gLQDFXilQ5VQ9fJeOHKU1RFrggOzRqTGBX79W",
-        },
-        .websocket = .{
-            .url = "git+https://github.com/karlseguin/websocket.zig.git#c1c53b062eab871b95b70409daadfd6ac3d6df61",
-            .hash = "websocket-0.1.0-ZPISdYBIAwB1yO6AFDHRHLaZSmpdh4Bz4dCmaQUqNNWh",
-        },
-        .vulkan = .{
-            .url = "git+https://github.com/Snektron/vulkan-zig.git#42e7a8409b8150e1cbd57a8ff8cec219114bac74",
-            .hash = "vulkan-0.0.0-r7Ytx2dUAwDhoUvuIqliqPUbyDZZi0bl_CQIwspUpHs_",
         },
     },
 }

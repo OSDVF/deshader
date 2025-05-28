@@ -153,7 +153,7 @@ pub const State = struct {
 pub fn browseFile(_: *State, current: ZString) ?String {
     // SAFETY: assigned right after by NFD
     var out_path: ?[*:0]C.nfdchar_t = undefined;
-    const result: C.nfdresult_t = C.NFD_OpenDialog(null, current.ptr, @ptrCast(&out_path));
+    const result: C.nfdresult_t = C.NFD_OpenDialog(@ptrCast(&out_path), null, 0, current.ptr);
     switch (result) {
         C.NFD_OKAY => return if (out_path) |o| std.mem.span(o) else null,
         C.NFD_CANCEL => return null,
@@ -166,7 +166,7 @@ pub fn browseFile(_: *State, current: ZString) ?String {
 
 pub fn browseDirectory(_: *State, current: ZString) ?String {
     var out_path: ?[*:0]C.nfdchar_t = null;
-    const result: C.nfdresult_t = C.NFD_PickFolder(current.ptr, @ptrCast(&out_path));
+    const result: C.nfdresult_t = C.NFD_PickFolder(@ptrCast(&out_path), current.ptr);
     switch (result) {
         C.NFD_OKAY => return if (out_path) |o| std.mem.span(o) else null,
         C.NFD_CANCEL => return null,

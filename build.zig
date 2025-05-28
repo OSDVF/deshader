@@ -15,7 +15,7 @@
 
 const std = @import("std");
 const builtin = @import("builtin");
-const PositronSdk = @import("libs/positron/Sdk.zig");
+const PositronSdk = @import("positron");
 const ctregex = @import("libs/ctregex/ctregex.zig");
 const CompressStep = @import("bootstrap/compress.zig").CompressStep;
 const DependenciesStep = @import("bootstrap/dependencies.zig").DependenciesStep;
@@ -142,8 +142,6 @@ pub fn build(b: *std.Build) !void {
         .system_glew = b.option(bool, "sGLEW", "Force usage of system-supplied GLEW library (VCPKG has priority otherwise)") orelse false,
         .system_glfw = b.option(bool, "sGLFW3", "Force usage of system-supplied GLFW3 library (VCPKG has priority otherwise)") orelse false,
         .system_glslang = b.option(bool, "sGLSLang", "Force usage of system-supplied GLSLang library (VCPKG has priority otherwise)") orelse false,
-        .system_nfd = b.option(bool, "sNFD", "Force usage of system-supplied NFD library (VCPKG has priority otherwise)") orelse false,
-        .system_wolfssl = b.option(bool, "sWolfSSL", "Force usage of system-supplied WolfSSL library (VCPKG has priority otherwise)") orelse false,
         .traces = option_traces,
         .triplet = b.option(String, "triplet", "VCPKG triplet to use for dependencies") orelse
             try arch.targetToVcpkgTriplet(b.allocator, target.result),
@@ -315,11 +313,20 @@ pub fn build(b: *std.Build) !void {
     });
     deshader_lib.root_module.addImport("args", args_mod);
 
-    var deshader_dependent_dlls = std.ArrayList(String).init(b.allocator);
+    const deshader_dependent_dlls = std.ArrayList(String).init(b.allocator);
 
-    // Websocket
-    const websocket = b.dependency("websocket", .{});
-    deshader_lib.root_module.addImport("websocket", websocket.module("websocket"));
+    // Positron SDK
+    const positron_dependency = b.dependencyFromBuildZig(PositronSdk, .{
+        .target = target,
+        .optimize = optimize,
+        .libs = @as([]const String, &.{host_libs_location}),
+        .static = options.linkage == .static,
+    });
+    const positron = positron_dependency.module("positron");
+    const httpz_dependency = b.dependency("httpz", .{ .target = target, .optimize = optimize });
+    const websocket_dependency = b.dependency("websocket", .{ .target = target, .optimize = optimize });
+    const websocket = websocket_dependency.module("websocket");
+    deshader_lib.root_module.addImport("websocket", websocket);
 
     // OpenGL
     const zigglgen = @import("zigglgen");
@@ -340,14 +347,6 @@ pub fn build(b: *std.Build) !void {
     });
     deshader_lib.root_module.addImport("gl", gl_bindings);
 
-    // Vulkan
-    const vulkanXmlInput = try b.build_root.join(b.allocator, &[_]String{"libs/Vulkan-Docs/xml/vk.xml"});
-    const vkzig_dep = b.dependency("vulkan", .{
-        .registry = @as(String, vulkanXmlInput),
-    });
-    const vkzigBindings = vkzig_dep.module("vulkan-zig");
-    deshader_lib.root_module.addImport("vulkan", vkzigBindings);
-
     // GLSL Analyzer
     const compresss_spec = try CompressStep.init(b, b.path("libs/glsl_analyzer/spec/spec.json"));
     const compressed_spec = b.addModule("glsl_spec.json.zlib", .{ .root_source_file = .{ .generated = .{ .file = &compresss_spec.generatedFile } } });
@@ -360,7 +359,7 @@ pub fn build(b: *std.Build) !void {
             .module = compressed_spec,
         }, .{
             .name = "websocket",
-            .module = websocket.module("websocket"),
+            .module = websocket,
         }, .{
             .name = "build_options",
             .module = glsl_analyzer_options.createModule(),
@@ -442,7 +441,7 @@ pub fn build(b: *std.Build) !void {
             run_symbol_enum.setEnvironmentVariable("WINEDEBUG", "-all"); //otherwise expectStdErrEqual("") will not ignore fixme messages
         }
         for (GlLibNames) |libName| {
-            if (try fileWithPrefixExists(b.allocator, host_libs_location, libName)) |real_name| {
+            if (try PositronSdk.fileWithPrefixExists(b.allocator, host_libs_location, libName)) |real_name| {
                 run_symbol_enum.addArg(try hostToTargetPath(b.allocator, targetTarget, real_name, host_libs_location));
             } else {
                 if (options.ignore_missing) {
@@ -454,7 +453,7 @@ pub fn build(b: *std.Build) !void {
             }
         }
         if (!b.enable_darling) {
-            if (try fileWithPrefixExists(b.allocator, host_libs_location, VulkanLibName)) |real_name| {
+            if (try PositronSdk.fileWithPrefixExists(b.allocator, host_libs_location, VulkanLibName)) |real_name| {
                 run_symbol_enum.addArg(try hostToTargetPath(b.allocator, targetTarget, real_name, host_libs_location));
             } else {
                 if (options.ignore_missing) {
@@ -602,8 +601,8 @@ pub fn build(b: *std.Build) !void {
     //
     var docs = b.addInstallDirectory(.{
         .source_dir = deshader_lib.getEmittedDocs(),
-        .install_dir = .prefix,
-        .install_subdir = "docs",
+        .install_dir = .{ .custom = "docs" },
+        .install_subdir = "",
     });
     const deshader_docs = b.step("docs", "Generate API documentation");
     deshader_docs.dependOn(&docs.step);
@@ -628,12 +627,6 @@ pub fn build(b: *std.Build) !void {
     launcher_exe.root_module.valgrind = options.valgrind;
     launcher_exe.each_lib_rpath = false;
     launcher_exe.root_module.addImport("common", common);
-
-    // CTRegex
-    const ctregex_mod = b.addModule("ctregex", .{
-        .root_source_file = b.path("libs/ctregex/ctregex.zig"),
-    });
-    launcher_exe.root_module.addImport("ctregex", ctregex_mod);
 
     launcher_exe.root_module.addImport("args", args_mod);
     launcher_exe.root_module.addImport("glsl_analyzer", glsl_analyzer); // TODO externalize glsl_analyzer
@@ -701,93 +694,76 @@ pub fn build(b: *std.Build) !void {
         launcher_exe.addWin32ResourceFile(.{ .file = b.path(b.pathJoin(&.{ "src", "resources.rc" })) });
     }
 
-    // Positron SDK
-    const positron = PositronSdk.getPackage(b, "positron", target);
-    const serve = b.modules.get("serve").?;
-
     //
-    // VCPKG libraries - must be at the end of configure phase, for the DependenciesStep to be correctly populated
+    // Zig and VCPKG libraries - must be at the end of configure phase, for the DependenciesStep to be correctly populated
     //
     {
-        // WolfSSL - a serve's dependency
-        options.system_wolfssl = options.system_wolfssl and try systemHasLib(deshader_lib, host_libs_location, "wolfssl");
-        if (findInstallStep(deshader_lib)) |i| {
-            if (try linkWolfSSL(serve, i, !options.system_wolfssl, options.triplet, options.lib_debug)) |lib_name| {
-                try deshader_dependent_dlls.append(lib_name);
-            }
-        }
-
         // Dependent DLLLs must be added to options after the list is populated
         launcher_options.addOption([]const String, "dependencies", deshader_dependent_dlls.items);
         if (targetTarget == .windows) {
             deshader_options.addOption([]const String, "dependencies", deshader_dependent_dlls.items);
         }
 
-        // Native file dialogs library
-        options.system_nfd = options.system_nfd and try systemHasLib(deshader_lib, host_libs_location, "nfd");
-        try nfd(launcher_exe, options.system_nfd, options.triplet, options.lib_debug);
+        // Native File Dialog
+        const nfd_dependency = b.dependency("nativefiledialog_extended", .{
+            .target = target,
+            .optimize = optimize,
+            .pie = true,
+        });
 
-        switch (targetTarget) {
-            .linux => launcher_exe.linkSystemLibrary("gtk+-3.0"),
-            .windows => {
-                launcher_exe.linkSystemLibrary("ole32");
-            },
-            else => {},
-        }
+        launcher_exe.linkLibrary(nfd_dependency.artifact("nfd"));
 
         // GLSLang
-        inline for (.{ "glslang", "glslang-default-resource-limits", "MachineIndependent", "GenericCodeGen" }) |l| {
-            const lib_name = if (targetTarget == .windows) if (b.release_mode == .off) l ++ "d" else l else l;
-            options.system_glslang = options.system_glslang and try systemHasLib(deshader_lib, host_libs_location, lib_name);
+        if (options.system_glslang) {
+            inline for (.{ "glslang", "glslang-default-resource-limits", "MachineIndependent", "GenericCodeGen" }) |l| {
+                const lib_name = if (targetTarget == .windows) if (b.release_mode == .off) l ++ "d" else l else l;
+                options.system_glslang = options.system_glslang and try PositronSdk.systemHasLib(
+                    deshader_lib.root_module,
+                    &.{host_libs_location},
+                    lib_name,
+                );
 
-            if (options.system_glslang) {
-                deshader_lib.linkSystemLibrary2(lib_name, .{ .preferred_link_mode = .dynamic });
-            } else {
-                try linkVcpkgLibrary(deshader_lib, lib_name, options.triplet, options.lib_debug);
-                if (findInstallStep(deshader_lib)) |i| {
-                    _ = try installVcpkgLibrary(i, lib_name, options.triplet, options.lib_debug);
+                if (options.system_glslang) {
+                    deshader_lib.linkSystemLibrary2(lib_name, .{ .preferred_link_mode = .dynamic });
                 }
             }
         }
+        if (!options.system_glslang) {
+            const glslang_dependency = b.dependency("glslang", .{
+                .target = target,
+                .optimize = optimize,
+            });
+
+            deshader_lib.linkLibrary(glslang_dependency.artifact("glslang"));
+        }
 
         // GLFW
-        options.system_glfw = options.system_glfw and try systemHasLib(deshader_lib, host_libs_location, "glfw3");
+        options.system_glfw = options.system_glfw and try PositronSdk.systemHasLib(deshader_lib.root_module, &.{host_libs_location}, "glfw3");
     }
 
     if (options.editor) {
         if (options.dependencies) try dependencies_step.editor(); //TODO do not always do everything
-        PositronSdk.linkPositron(launcher_exe, null, options.linkage == .static);
         launcher_exe.linkLibCpp();
-        _ = try linkWolfSSL(serve, launcher_install, !options.system_wolfssl, options.triplet, options.lib_debug);
-        switch (targetTarget) {
-            .linux => {
-                if (try systemHasLib(launcher_exe, host_libs_location, "webkit2gtk-4.1")) {
-                    launcher_exe.linkSystemLibrary("webkit2gtk-4.1");
-                } else {
-                    launcher_exe.linkSystemLibrary("webkit2gtk-4.0");
-                }
-            },
-            else => {},
-        }
     }
 
-    deshader_lib.root_module.addImport("positron", positron);
-    deshader_lib.root_module.addImport("serve", serve);
-    launcher_exe.root_module.addImport("positron", positron);
-    launcher_exe.root_module.addImport("serve", serve);
+    const httpz = httpz_dependency.module("httpz");
 
-    const system_libs_available = options.system_glslang and options.system_wolfssl and options.system_nfd and options.system_glfw;
+    deshader_lib.root_module.addImport("positron", positron);
+    deshader_lib.root_module.addImport("httpz", httpz);
+    launcher_exe.root_module.addImport("positron", positron);
+    launcher_exe.root_module.addImport("httpz", httpz);
+
+    const system_libs_available = options.system_glfw;
     if (system_libs_available) {
         log.info("All required libraries are supplied by system, skipping installing vcpkg dependencies", .{});
         deshader_lib.linkLibCpp();
     } else {
         try addVcpkgInstalledPaths(b, deshader_lib, options.triplet, options.lib_debug);
         try addVcpkgInstalledPaths(b, launcher_exe, options.triplet, options.lib_debug);
-        try addVcpkgInstalledPaths(b, serve, options.triplet, options.lib_debug); // add WolfSSL from VCPKG to serve
         deshader_lib.step.dependOn(&dependencies_step.step);
         launcher_exe.step.dependOn(&dependencies_step.step);
         if (target.result.isGnuLibC()) { // VCPKG links to libstdc++ dynamically
-            if (try fileWithPrefixExists(b.allocator, host_libs_location, "libstdc++.so")) |name| {
+            if (try PositronSdk.fileWithPrefixExists(b.allocator, host_libs_location, "libstdc++.so")) |name| {
                 deshader_lib.addObjectFile(.{ .cwd_relative = name });
             } else {
                 log.err("Missing libstdc++, trying to link Zig's LibCpp", .{});
@@ -844,6 +820,14 @@ pub fn build(b: *std.Build) !void {
 
             // Full screen quad with GLFW
             const glfw_module = zig_glfw_dep.module("zig-glfw");
+            // Vulkan
+            const vkzig_dep = b.dependency("vulkan_zig", .{
+                .target = target,
+                .optimize = optimize,
+            });
+            const vulkan = vkzig_dep.artifact("vulkan");
+            glfw_module.linkLibrary(vulkan);
+
             const example_quad = try createSubExample(
                 example_bootstraper,
                 sub_examples.quad,
@@ -852,6 +836,7 @@ pub fn build(b: *std.Build) !void {
             );
             try addVcpkgInstalledPaths(b, glfw_module, options.triplet, options.lib_debug);
             example_quad.linkLibC();
+            example_quad.installLibraryHeaders(vulkan);
 
             const example_sdf = try createSubExample(
                 example_bootstraper,
@@ -860,6 +845,7 @@ pub fn build(b: *std.Build) !void {
                 exampleModules ++ .{.{ .name = "zig_glfw", .module = glfw_module }},
             );
             example_sdf.linkLibC();
+            example_sdf.installLibraryHeaders(vulkan);
 
             // Deshader Linked to an executable
             const example_linked = try createSubExample(
@@ -1106,26 +1092,6 @@ pub fn createSubExample(compile: *std.Build.Step.Compile, comptime name: String,
     return subExe;
 }
 
-fn fileWithPrefixExists(allocator: std.mem.Allocator, dirname: String, basename: String) !?String {
-    const full_dirname = try std.fs.path.join(allocator, &.{ dirname, std.fs.path.dirname(basename) orelse "" });
-    defer allocator.free(full_dirname);
-    var dir = std.fs.openDirAbsolute(full_dirname, .{ .iterate = true }) catch return null;
-    defer dir.close();
-    var it = dir.iterate();
-    var buffer: [std.fs.max_path_bytes]u8 = undefined;
-    while (try it.next()) |current| {
-        if (current.kind == .file or (current.kind == .sym_link and resolve: {
-            const target = try dir.readLink(current.name, &buffer);
-            break :resolve (dir.statFile(target) catch break :resolve false).kind == .file;
-        })) {
-            if (std.mem.startsWith(u8, current.name, std.fs.path.basename(basename))) {
-                return try std.fs.path.join(allocator, &.{ full_dirname, current.name });
-            }
-        }
-    }
-    return null;
-}
-
 fn addVcpkgInstalledPaths(b: *std.Build, c: anytype, triplet: String, debug_lib: bool) !void {
     const debug = if (debug_lib) "debug" else "";
     c.addIncludePath(b.path(b.pathJoin(&.{ "build", "vcpkg_installed", triplet, "debug", "include" })));
@@ -1167,7 +1133,7 @@ fn linkVcpkgLibraryStatus(compile: anytype, name: String, triplet: String, debug
 
     inline for (.{ "lib", "" }) |prefix| {
         // todo can be .a on MinGW
-        if (try fileWithPrefixExists(b.allocator, vcpkg_dir_real, try std.mem.concat(
+        if (try PositronSdk.fileWithPrefixExists(b.allocator, vcpkg_dir_real, try std.mem.concat(
             b.allocator,
             u8,
             &.{ "lib", std.fs.path.sep_str, prefix, name, target.staticLibSuffix() },
@@ -1175,7 +1141,7 @@ fn linkVcpkgLibraryStatus(compile: anytype, name: String, triplet: String, debug
             compile.addObjectFile(.{ .cwd_relative = full_name });
             log.info("Linked {s} from VCPKG", .{full_name});
             return true;
-        } else if (try fileWithPrefixExists(b.allocator, vcpkg_dir_real, try std.mem.concat(
+        } else if (try PositronSdk.fileWithPrefixExists(b.allocator, vcpkg_dir_real, try std.mem.concat(
             b.allocator,
             u8,
             &.{ "bin", std.fs.path.sep_str, prefix, name, target.staticLibSuffix() },
@@ -1233,9 +1199,9 @@ fn installVcpkgLibrary(i: *std.Build.Step.InstallArtifact, name: String, triplet
 }
 
 fn linkGlew(c: *std.Build.Step.Compile, prefer_system: bool, triplet: String, debug_lib: bool) !void {
+    try addVcpkgInstalledPaths(c.step.owner, c, triplet, debug_lib);
     if (c.rootModuleTarget().os.tag == .windows) {
         c.root_module.linkSystemLibrary("gdi32", .{});
-        try addVcpkgInstalledPaths(c.step.owner, c, triplet, debug_lib);
         const glew = if (debug_lib) "glew32d" else "glew32";
         c.linkSystemLibrary(glew);
         try linkVcpkgLibrary(c, glew, triplet, debug_lib); // VCPKG on x64-windows-cross generates bin/glew32.dll but lib/libglew32.dll.a
@@ -1246,8 +1212,9 @@ fn linkGlew(c: *std.Build.Step.Compile, prefer_system: bool, triplet: String, de
     } else if (prefer_system) {
         c.linkSystemLibrary2("glew", .{ .preferred_link_mode = .dynamic });
     } else {
-        if (!try linkVcpkgLibraryStatus(c, "glew", triplet, debug_lib))
-            _ = try linkVcpkgLibraryStatus(c, "GLEW", triplet, debug_lib); // is capitalized on Ubuntu for some reason
+        if (!try linkVcpkgLibraryStatus(c, if (debug_lib) "glewd" else "glew", triplet, debug_lib))
+            try linkVcpkgLibrary(c, if (debug_lib) "GLEWd" else "GLEW", triplet, debug_lib); // is sometimes capitalized
+        c.linkSystemLibrary("GL");
     }
 }
 
@@ -1291,32 +1258,6 @@ fn linkWolfSSL(module: *std.Build.Module, install: ?*std.Build.Step.InstallArtif
     }
     const with_ext = try std.mem.concat(module.owner.allocator, u8, &.{ wolfssl_lib_name, target.dynamicLibSuffix() });
     return with_ext;
-}
-
-/// Search for all lib directories
-/// TODO: different architectures than system-native
-fn systemHasLib(c: *std.Build.Step.Compile, native_libs_location: String, lib: String) !bool {
-    const b: *std.Build = c.step.owner;
-    const target: std.Target = c.rootModuleTarget();
-
-    const libname = try std.mem.concat(b.allocator, u8, &.{ target.libPrefix(), lib });
-    defer b.allocator.free(libname);
-    if (builtin.os.tag == target.os.tag and builtin.cpu.arch == target.cpu.arch) { // native
-        for (c.root_module.lib_paths.items) |lib_dir| {
-            const path = lib_dir.getPath(b);
-            if (try fileWithPrefixExists(b.allocator, path, libname)) |full_name| {
-                log.info("Found library {s}", .{full_name});
-                b.allocator.free(full_name);
-                return true;
-            }
-        }
-    }
-
-    if (try fileWithPrefixExists(b.allocator, native_libs_location, libname)) |full_name| {
-        log.info("Found system library {s}", .{full_name});
-        b.allocator.free(full_name);
-        return true;
-    } else return false;
 }
 
 fn nfd(c: *std.Build.Step.Compile, prefer_system: bool, triplet: String, debug: bool) !void {
