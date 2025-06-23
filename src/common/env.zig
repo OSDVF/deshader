@@ -59,7 +59,7 @@ pub fn set(name: String, value: String) void {
             log.err("Failed to set env {s}={s}: {d}", .{ name, value, result });
         }
     } else {
-        const result = c.setenv(with_sentinel_name, with_sentinel_value, 1);
+        const result: isize = c.setenv(with_sentinel_name, with_sentinel_value, 1);
         if (result != 0) {
             log.err("Failed to set env {s}={s}: {s}", .{ name, value, c.strerror(@intFromEnum(std.posix.errno(result))) });
         }

@@ -13,14 +13,14 @@
 // You should have received a copy of the GNU General Public License
 // along with this program. If not, see <https://www.gnu.org/licenses/>.
 
-//! ## Instrumentation Runtime and Shader Storage Frontend Service
+//! ## Instrumentation Runtime Frontend Service
 //!
-//! See [processor.zig](processor.zig) for details about the whole instrumentation architecture design.
+//! See [Processor](#deshader.services.processor) for details about the whole instrumentation architecture design.
 //!
 //! > Runtime Frontend is a graphics API agnostic interface for shader sources and programs
 //! (Should not contain any `gl*` or `vk*` calls).
 //! Provides
-//! - specific virtual storage implementations for shaders and programs
+//! - specific Hybrid Storage instances for Programs and Source Parts
 //! - instrumentation state management caching
 //! - debugging state management
 //! - workspace path mappings
@@ -55,8 +55,9 @@ const ZString = [:0]const u8;
 const Dim = common.VariableArray(usize, 3);
 const Storage = storage.Storage;
 const Tag = storage.Tag;
-// each ref can have multiple source parts
-const StagesRefMap = std.AutoHashMapUnmanaged(Shader.Stage.Ref, *Shader.Stage);
+// each stage can have multiple source parts
+/// Ordered by the order in the graphics pipeline
+const StagesRefMap = std.AutoArrayHashMapUnmanaged(Shader.Stage.Ref, *Shader.Stage);
 
 /// `#pragma deshader` specifications. `#pragma deshader` arguments are passed like command-line parameters
 /// e.g. separated by spaces. To pass an argument with spaces, enclose it in double quotes.
@@ -105,14 +106,15 @@ var breakpoints_counter: usize = 0;
 
 pub var available_data: std.StringHashMap(Data) = undefined;
 pub var data_breakpoints: std.StringHashMap(StoredDataBreakpoint) = undefined;
+/// Sets if only the selected shader thread will report debugging data
+// TODO implement single thread mode
+pub var single_thread_mode = true;
 /// Set to true to indicate a request for starting debugging to the backend
-pub var debugging = false;
-/// Sets if only the selected shader thread will be paused and the others will run the whole program
-pub var single_pause_mode = true; // TODO more modes (breakpoint only, free run)
+debugging: bool = false,
 /// Indicator of a user action which has been taken since the last frame (continue, step...).
 /// When no user action was taken, the debugging dispatch loop for the current shader can be exited.
 /// When a user action is taken, the dispatch loop is surely continued.
-pub var user_action: bool = false;
+user_action: bool = false,
 
 /// IDs of shader, indexes of part, IDs of stops that were not yet sent to the debug adapter.
 /// Free for usage by external code (e.g. gl_shaders module)
@@ -292,6 +294,7 @@ pub fn servicesCount() usize {
 }
 
 pub fn clearBreakpoints(self: *@This(), resource: ResourceLocator) !void {
+    self.user_action = true;
     const shader = try self.getSourceByRLocator(resource);
     shader.*.clearBreakpoints();
 }
@@ -787,7 +790,7 @@ pub fn stat(self: *@This(), locator: ResourceLocator) !storage.StatPayload {
         .capabilities => try self.Shaders.stat(Shader.SourcePart.StorageT.Locator.Name.untagged_root),
     };
     if (locator.isReadOnly()) {
-        s.permission = .ReadOnly;
+        s.permissions = .ReadOnly;
     }
     return s;
 }
@@ -809,6 +812,7 @@ pub const StoredDataBreakpoint = struct {
     hitCondition: ?String,
 };
 pub fn setDataBreakpoint(bp: debug.DataBreakpoint) !debug.DataBreakpoint {
+    //shaders.user_action = true;
     if (data_breakpoints.contains(bp.dataId)) {
         return error.AlreadyExists;
     } else if (!available_data.contains(bp.dataId)) {
@@ -859,7 +863,9 @@ pub const Running = struct {
     name: String,
     group_dim: Dim,
     group_count: ?Dim,
-    selected: Shader.Stage.State.Selected,
+    /// When `single_thread_mode` is enabled, this is the only thread being debugged. Otherwise this is the pivot thread (the one that is selected as
+    /// pivot in the UI or the one that paused first).
+    pivot: Shader.Thread,
     type: String,
 
     pub fn jsonStringify(self: *const @This(), jw: anytype) !void {
@@ -870,8 +876,8 @@ pub const Running = struct {
         try jw.write(self.name);
         try jw.objectField("id");
         try jw.write(self.id.impl);
-        try jw.objectField("selectedThread"); // zig vs JSON case :)
-        try jw.write(self.selected.thread);
+        try jw.objectField("pivot");
+        try jw.write(self.pivot);
 
         try jw.objectField("groupDim");
         try jw.beginArray();
@@ -893,9 +899,6 @@ pub const Running = struct {
                 try jw.write(d);
             }
             try jw.endArray();
-
-            try jw.objectField("selectedGroup");
-            try jw.write(self.selected.group);
         }
 
         try jw.endObject();
@@ -914,6 +917,8 @@ pub fn addBreakpoint(
 ) !Shader.SourcePart.Breakpoint {
     const shader = try self.getSourceByRLocator(resource);
     const new = try shader.addBreakpoint(bp);
+
+    self.user_action = true;
     if (shader.stage.state) |state| {
         state.dirty = true;
     }
@@ -929,6 +934,8 @@ pub fn addBreakpointAlloc(
 ) !debug.Breakpoint {
     const shader = try self.getSourceByRLocator(resource);
     var new = try shader.addBreakpoint(bp);
+    self.user_action = true;
+
     new.path = try self.fullPath(allocator, shader, resource == .programs, resource.getSourcePart());
     if (shader.stage.state) |state| {
         state.dirty = true;
@@ -1085,7 +1092,7 @@ pub fn runningShaders(
                 ),
                 .group_dim = try stage.groupDim(),
                 .group_count = try stage.groupCount(),
-                .selected = state_entry.value_ptr.selected,
+                .pivot = state_entry.value_ptr.pivot,
             });
         }
     }
@@ -1094,19 +1101,15 @@ pub fn runningShaders(
 /// Invalidate all shader's instrumentation state.
 /// All programs are re-instrumented at the next instrumentation dispatch.
 pub fn invalidate(self: *@This()) void {
-    var programs = self.Programs.all.valueIterator();
-    while (programs.next()) |program| {
-        program.*.invalidate();
-    }
-
     var stages = self.Shaders.all.valueIterator();
     while (stages.next()) |stage| {
-        stage.*.invalidate();
+        stage.*.invalidate(); // the stages will also invalidate their programs
     }
 }
 
 pub fn setForceSupport(self: *@This(), force: bool) void {
     self.force_support = force;
+    self.user_action = true;
     self.invalidate();
 }
 
@@ -1116,10 +1119,12 @@ pub fn selectThread(shader_locator: usize, thread: []usize, group: ?[]usize) !vo
     const state = service.state.getPtr(locator.stage()) orelse return Error.NoInstrumentation;
     const shader = service.Shaders.all.get(locator.stage()) orelse return storage.Error.TargetNotFound;
 
+    service.user_action = true;
+
     for (0..thread.len) |i| {
-        state.selected.thread[i] = thread[i];
+        state.pivot.thread[i] = thread[i];
     }
-    if (group) |g| if (state.selected.group) |*sg|
+    if (group) |g| if (state.pivot.group) |*sg|
         for (0..g.len) |i| {
             sg[i] = g[i];
         };
@@ -1154,19 +1159,19 @@ const stages_order = std.EnumMap(declarations.shaders.StageType, usize).init(.{
     .unknown = std.math.maxInt(usize),
 });
 
-fn sortStages(_: void, a: *Shader.Stage, b: *Shader.Stage) bool {
-    return (stages_order.get(a.stage) orelse 0) <
-        (stages_order.get(b.stage) orelse 0);
-}
-
 pub const Error = error{
+    CompilationFailed,
+    LinkFailed,
     NoCompileCallback,
     /// No instrumentation was emitted on a stage
     NoInstrumentation,
     SourceExists,
 };
 
-/// Methods for working with a collection of `SourcePart`s
+/// Namespace of structs and methods for working with
+/// - Programs (collections of Stages)
+/// - Stages (collection of Source Parts)
+/// - Source Parts (holds the actual shader source code)
 pub const Shader = struct {
     /// Empty variables used just for type resolution
     // SAFETY: not used in runtime
@@ -1197,17 +1202,23 @@ pub const Shader = struct {
         pub const ID = usize;
     };
 
+    /// Container for Source Parts. A Source Part can belong to more Stages (for example header files (named strings) do that).
     pub const Stage = struct {
         allocator: std.mem.Allocator,
 
         /// Can be anything that is needed for the host application
         context: ?*anyopaque = null,
+        /// A cache for storing insturmented sources when the stage is deselected for instrumentation
+        /// (so the instr. process doesn't need to be repeated)
+        instrumented: ?ZString = null,
         language: @TypeOf(SourcesPayload.language) = @enumFromInt(0),
         parts: Parts = .empty,
         program: ?*Program = null,
 
         /// Special ref 0 means that this is source part is a named string (header file, not a standalone shader)
         ref: Ref = Ref.named_strings,
+        /// Selected for debugging. Deselected stages will not report their own debugging data. Use `setSelected` to change this.
+        selected: bool = true,
         /// Instrumentation state
         state: ?*State = null,
         stage: declarations.shaders.StageType = @enumFromInt(0),
@@ -1221,6 +1232,7 @@ pub const Shader = struct {
 
         pub fn deinit(self: *@This()) void {
             self.parts.deinit(self.allocator);
+            if (self.instrumented) |i| self.allocator.free(i);
         }
 
         /// Free payload created by `toPayload`
@@ -1262,28 +1274,32 @@ pub const Shader = struct {
             self.state = state.value_ptr;
 
             // Get new instrumentation
-            var instrumentation = try self.instrument(service);
-            defer instrumentation.deinit(self.allocator);
+            const instrumentation = try self.instrument(service);
 
             if (state.value_ptr.channels.diagnostics.items.len > 0) {
-                log.info("Stage {x} instrumentation diagnostics:", .{self.ref});
+                log.info("Stage {} instrumentation diagnostics:", .{self.ref});
                 for (state.value_ptr.channels.diagnostics.items) |diag| {
                     log.info("{d}: {s}", .{ diag.d.span.start, diag.d.message }); // TODO line and column pos instead of offset
                 }
             }
 
             // A new instrumentation was emitted
-            if (instrumentation.source) |instrumented_source| {
-                // If any instrumentation was emitted,
+            if (instrumentation) |instrumented_source| {
+                self.instrumented = instrumented_source;
+                // If any instrumentation was emitted, and the stage is selected,
                 // replace the shader source with the instrumented one on the host side
+
                 if (self.compileHost) |compile| {
                     const payload = try self.toPayload(self.allocator);
                     defer Shader.Stage.freePayload(payload, self.allocator);
 
-                    const compile_status = compile(service.toOpaque(), payload, instrumented_source, @intCast(instrumentation.length));
-                    if (compile_status != 0) {}
+                    const compile_status = compile(service.toOpaque(), payload, instrumented_source.ptr, @intCast(instrumented_source.len));
+                    if (compile_status != 0) {
+                        self.allocator.free(instrumented_source);
+                        return Error.CompilationFailed;
+                    }
                     for (self.parts.items) |*sp| {
-                        sp.i_stat.size = instrumentation.length;
+                        sp.i_stat.size = instrumented_source.len;
                         sp.i_stat.stat.dirty();
                     }
                 } else {
@@ -1294,10 +1310,23 @@ pub const Shader = struct {
             }
         }
 
+        /// Updates the 'accessed' time on the .insturmented "file"
+        pub fn instrumentedSourceAlloc(self: *@This(), service: *Service) !?CString {
+            if (self.instrumented) |i| return try self.allocator.dupeZ(u8, i);
+            if (self.currentSourceHost) |currentSource| {
+                if (currentSource(service.toOpaque(), self.context, self.ref.toInt(), null, 0)) |source| {
+                    return source;
+                }
+            } else {
+                log.warn("No currentSourceHost function for stage {}", .{self.ref});
+            }
+            return null;
+        }
+
         fn instrument(
             stage: *Stage,
             service: *Service,
-        ) !Processor.Result {
+        ) !?ZString {
             const info = toGLSLangStage(stage.stage); //the parts should all be of the same type
 
             var instruments_scoped = std.EnumMap(analyzer.parse.Tag, std.ArrayListUnmanaged(Processor.Instrument)){};
@@ -1344,9 +1373,14 @@ pub const Shader = struct {
                         glslang.GLSLANG_STAGE_FRAGMENT => params.context.max_attachments,
                         else => params.context.max_xfb, // do not care about stages without xfb support, because it will be 0 for them
                     },
-                    .shader_stage = stage.stage,
+                    .selected = stage.selected,
                     .stage = &stage.state.?.channels,
-                    .single_thread_mode = single_pause_mode,
+                    .stage_type = stage.stage,
+                    .stage_order = .{
+                        .index = std.mem.indexOfScalar(*@This(), program.stages.values(), stage).?,
+                        .total = program.stages.count(),
+                    },
+                    .single_thread_mode = single_thread_mode,
                     .uniform_names = &program.uniform_names,
                     .uniform_locations = &program.uniform_locations,
                     .used_buffers = &params.context.used_buffers,
@@ -1425,11 +1459,11 @@ pub const Shader = struct {
             };
             defer service.allocator.free(processor.config.source);
 
+            log.debug("Stage {} enters Processor", .{stage.ref});
             try processor.setup();
             defer processor.deinit();
-            // Generates instrumented source with breakpoints and debug outputs applied
-            const applied = try processor.apply();
-            return applied;
+            // Generates instrumented source with instruments applied
+            return try processor.apply();
         }
 
         /// Invalidate the stage instrumentation state
@@ -1444,9 +1478,9 @@ pub const Shader = struct {
         }
 
         /// Returns the selected thread number in one-dimensional space
-        pub fn linearSelectedThread(self: *const @This()) !usize {
+        pub fn pvotThreadLinear(self: *const @This()) !usize {
             if (self.program) |program| if (program.state) |p_state| if (self.state) |state| {
-                const groups = state.selected.group orelse .{ 0, 0, 0 };
+                const groups = state.pivot.group orelse .{ 0, 0, 0 };
                 const group_dim = p_state.params.groupDim(self.stage).slice();
 
                 var group_area: usize = group_dim[0];
@@ -1465,11 +1499,11 @@ pub const Shader = struct {
                     break :blk selected_g_flat * group_area;
                 } else 0;
 
-                var thread_in_group = state.selected.thread[0];
+                var thread_in_group = state.pivot.thread[0];
                 if (group_dim.len > 1) {
-                    thread_in_group += state.selected.thread[1] * group_dim[0];
+                    thread_in_group += state.pivot.thread[1] * group_dim[0];
                     if (group_dim.len > 2) {
-                        thread_in_group += state.selected.thread[2] * group_dim[0] * group_dim[1];
+                        thread_in_group += state.pivot.thread[2] * group_dim[0] * group_dim[1];
                     }
                 }
 
@@ -1478,10 +1512,121 @@ pub const Shader = struct {
             return Error.NoInstrumentation;
         }
 
-        pub fn renew(self: *@This(), service: *Service) !void {
-            self.state.?.renew();
+        /// Recompile the stage (select the instrumented or non-instr. versions)
+        pub fn recompile(self: *@This(), comptime instrumented: bool, service: *Service) !void {
+            const allocator = self.allocator;
 
+            const parts = self.parts.items;
+            if (self.compileHost) |compile| {
+                var sources = try allocator.alloc(CString, parts.len);
+                var lengths = try allocator.alloc(usize, parts.len);
+                var paths = try allocator.alloc(?CString, parts.len);
+                defer {
+                    for (sources, lengths, paths) |s, l, p| {
+                        allocator.free(s[0..l :0]);
+                        if (p) |pa| allocator.free(pa[0 .. std.mem.len(pa) + 1 :0]);
+                    }
+                    allocator.free(sources);
+                    allocator.free(lengths);
+                    allocator.free(paths);
+                }
+                var has_paths = false;
+                for (parts, 0..) |*part, i| {
+                    const source = part.getSource();
+                    sources[i] = try allocator.dupeZ(u8, source orelse "");
+                    lengths[i] = if (source) |s| s.len else 0;
+                    paths[i] = if (part.tag) |t| blk: {
+                        has_paths = true;
+                        break :blk try t.fullPathAlloc(allocator, true);
+                    } else null;
+                }
+                const payload = declarations.shaders.StagePayload{
+                    .ref = self.ref.toInt(),
+                    .paths = if (has_paths) paths.ptr else null,
+                    .compile = self.compileHost,
+                    .context = self.context,
+                    .count = parts.len,
+                    .language = self.language,
+                    .sources = sources.ptr,
+                    .lengths = lengths.ptr,
+                    .stage = self.stage,
+                    .save = self.saveHost,
+                };
+                const status = compile(
+                    service.toOpaque(),
+                    payload,
+                    if (instrumented) self.instrumented orelse return Error.NoInstrumentation else "",
+                    0,
+                );
+
+                if (status != 0) {
+                    log.err("Failed to compile program {x} shader {x} (code {d})", .{ self.ref, self.ref, status });
+                }
+            } else {
+                log.warn("No function to compile shader {x} provided.", .{self.ref});
+            }
+        }
+
+        pub fn renew(self: *@This(), service: *Service) !void {
             try service.runInstrumentsPhase(.renewStage, .{self.toOpaque()});
+            self.state.?.renew(self.allocator);
+            if (self.instrumented) |i| self.allocator.free(i);
+        }
+
+        /// Flush and delete the whole instrumentation state
+        pub fn revert(self: *@This(), service: *Service) !void {
+            if (self.instrumented) |i|
+                self.allocator.free(i);
+            self.instrumented = null;
+
+            if (self.state) |stage_state| {
+                try stage_state.deinit(service, self);
+                std.debug.assert(service.state.remove(self.ref));
+                self.state = null;
+            } else {
+                return;
+            }
+
+            return self.recompile(false, service);
+        }
+
+        pub fn setPivotLinear(self: *@This(), combined_linear_id: usize) !void {
+            if (self.state) |state| {
+                const group_dim = try self.groupDim();
+                const group_count = try self.groupCount();
+                var group_size = group_dim.raw[0];
+                for (group_dim.slice()[1..]) |g| group_size *= g;
+
+                const linear_group_id = combined_linear_id / group_size;
+                const linear_thread_id = combined_linear_id % group_size;
+
+                state.pivot.thread = .{
+                    linear_thread_id % group_dim.raw[0],
+                    if (group_dim.len > 1) (linear_thread_id / group_dim.raw[0]) % group_dim.raw[1] else 0,
+                    if (group_dim.len > 2) linear_thread_id / (group_dim.raw[0] * group_dim.raw[1]) else 0,
+                };
+
+                state.pivot.group = if (group_count) |gc| .{
+                    linear_group_id % gc.raw[0],
+                    if (gc.len > 1) (linear_group_id / gc.raw[0]) % gc.raw[1] else 0,
+                    if (gc.len > 2) linear_group_id / (gc.raw[0] * gc.raw[1]) else 0,
+                } else null;
+
+                if (state.pivot.group) |g|
+                    log.info(
+                        "Setting {} pivot to {d} {d} {d}, {d} {d} {d}",
+                        .{ self.ref, state.pivot.thread[0], state.pivot.thread[1], state.pivot.thread[2], g[0], g[1], g[2] },
+                    )
+                else
+                    log.info("Setting {} pivot to {d} {d} {d}", .{ self.ref, state.pivot.thread[0], state.pivot.thread[1], state.pivot.thread[2] });
+            }
+        }
+
+        pub fn setSelected(self: *@This(), selected: bool) void {
+            if (self.selected != selected) {
+                self.selected = selected;
+                self.invalidate();
+            }
         }
 
         pub fn toOpaque(self: *@This()) *declarations.types.Stage {
@@ -1538,17 +1683,17 @@ pub const Shader = struct {
             /// Debug outputs and control variables generated by the instruments and instrumentation processor.
             channels: Processor.StageChannels = .{},
             /// Thread selection is done per-stage
-            selected: Selected = .{},
+            pivot: Thread = .{},
 
             /// Deinits the output channels but persists Respones and Controls
-            pub fn renew(self: *@This()) void {
-                self.channels.renew();
+            pub fn renew(self: *@This(), allocator: std.mem.Allocator) void {
+                self.channels.renew(allocator);
             }
 
             pub fn deinit(self: *@This(), service: *Service, stage: *Stage) !void {
-                self.channels.deinit(service.allocator);
-
                 try service.runInstrumentsPhase(.deinitStage, .{stage.toOpaque()});
+
+                self.channels.deinit(service.allocator);
             }
 
             pub fn fromOpaque(state: *declarations.instrumentation.State) *@This() {
@@ -1558,11 +1703,6 @@ pub const Shader = struct {
             pub fn toOpaque(self: *@This()) *declarations.instrumentation.State {
                 return @ptrCast(self);
             }
-
-            pub const Selected = struct {
-                thread: [3]usize = .{ 0, 0, 0 },
-                group: ?[3]usize = .{ 0, 0, 0 },
-            };
         };
         pub const StorageT = Storage(SourcePart, void, @This());
     };
@@ -1623,6 +1763,7 @@ pub const Shader = struct {
         pub const Step = struct {
             /// Line & column
             pos: analyzer.lsp.Position,
+            node: Processor.NodeId,
             /// Character offset from the beginning of the file
             offset: usize,
             /// "length" of the step (for example if the statement ends in middle of the line)
@@ -1766,21 +1907,11 @@ pub const Shader = struct {
             return self.source;
         }
 
-        /// Updates the 'accessed' time on the .insturmented "file"
-        pub fn instrumentedSource(self: *@This(), service: *Service) !?String {
-            if (self.stage.currentSourceHost) |currentSource| {
-                const path = if (self.tag) |t| try t.fullPathAlloc(self.stage.allocator, true) else null;
-                defer if (path) |p| self.stage.allocator.free(p);
-                if (currentSource(service.toOpaque(), self.stage.context, self.stage.ref.toInt(), if (path) |p|
-                    p.ptr
-                else
-                    null, if (path) |p| p.len else 0)) |source|
-                {
-                    self.i_stat.stat.touch();
-                    return std.mem.span(source);
-                }
-            } else {
-                log.warn("No currentSourceHost function for stage {x}", .{self.ref()});
+        /// Updates the 'accessed' time on the .insturmented meta "file"
+        pub fn instrumentedSource(self: *@This(), service: *Service) !?ZString {
+            if (try self.stage.instrumentedSourceAlloc(service)) |source| {
+                self.i_stat.stat.touch();
+                return std.mem.span(source)[0.. :0];
             }
             return null;
         }
@@ -1864,13 +1995,25 @@ pub const Shader = struct {
                 const source = self.getSource().?;
                 for (tree.nodes.items(.tag), 0..) |tag, node| {
                     const span = tree.nodeSpan(@intCast(node));
+                    const has_block_parent = tree.tag(tree.parent(node) orelse 0) == .block;
+                    const statement_end = if (self.source.?[span.end - 1] == ';') span.end - 1 else span.end;
                     switch (tag) {
                         .statement => {
-                            try result.append(self.stage.allocator, .{ .pos = span.position(source), .offset = span.start, .wrap_next = 0 });
+                            try result.append(self.stage.allocator, .{
+                                .pos = span.position(source),
+                                .offset = span.start,
+                                .wrap_next = if (has_block_parent) 0 else statement_end - span.start,
+                                .node = @intCast(node),
+                            });
                         },
                         .declaration => {
                             if (tree.tag(tree.parent(node) orelse 0) == .block)
-                                try result.append(self.stage.allocator, .{ .pos = span.position(source), .offset = span.start, .wrap_next = 0 });
+                                try result.append(self.stage.allocator, .{
+                                    .pos = span.position(source),
+                                    .offset = span.start,
+                                    .wrap_next = if (has_block_parent) 0 else statement_end - span.start,
+                                    .node = @intCast(node),
+                                });
                         },
                         else => {
                             // TODO steps inside expressions, condition lists...
@@ -2022,23 +2165,9 @@ pub const Shader = struct {
         /// *NOTE: Should be called by the drawing thread because shader source code compilation is invoked insde.*
         pub fn instrument(self: *@This(), service: *Service, params: Shader.Program.State.Params) !declarations.instrumentation.Result {
             // Collapse the map into a list
-            const shader_count = self.stages.count();
-            const stages_list = try service.allocator.alloc(*Shader.Stage, shader_count);
-            defer service.allocator.free(stages_list);
-            {
-                var iter = self.stages.valueIterator();
-                var i: usize = 0;
-                while (iter.next()) |entry| : (i += 1) {
-                    stages_list[i] = entry.*;
-                }
-            }
-            // sort the stages by the order they will be executed
-            std.sort.heap(*Shader.Stage, stages_list, {}, sortStages);
-
             const program_state: enum { clean, dirty, new } = if (self.state) |*state|
                 if (try state.check(params, self.ref)) .clean else blk: {
-                    try self.renew(service);
-                    state.params = try params.clone(service.allocator);
+                    try self.renew(service, params);
                     break :blk .dirty;
                 }
             else blk: {
@@ -2056,7 +2185,7 @@ pub const Shader = struct {
 
             // needs re-link?
             var any_stage_reinsturmented = false;
-            for (stages_list) |stage| {
+            for (self.stages.values()) |stage| {
                 stage_cache: switch (if (stage.state) |s| if (s.dirty) .dirty else program_state else .new) {
                     .dirty => {
                         if (stage.state) |_| try stage.renew(service);
@@ -2090,11 +2219,11 @@ pub const Shader = struct {
                     });
                     if (result != 0) {
                         log.err("Failed to link program {x} for instrumentation. Code {d}", .{ self.ref, result });
-                        return error.Link;
+                        return Error.LinkFailed;
                     }
                 } else {
                     log.err("No link function provided for program {x}", .{self.ref});
-                    return error.Link;
+                    return Error.LinkFailed;
                 }
             }
 
@@ -2106,10 +2235,18 @@ pub const Shader = struct {
             };
         }
 
+        /// Invalidates the program instrumentation state, so it will be reinstrumented next time it enters debugging loop.
         pub fn invalidate(self: *@This()) void {
             if (self.state) |*state| {
                 state.dirty = true;
             }
+        }
+
+        /// For sorting the internal stages arrayhashmap
+        pub fn lessThan(self: *const @This(), stage_a: usize, stage_b: usize) bool {
+            const stages = self.stages.values();
+            return (stages_order.get(stages[stage_a].stage) orelse 0) <
+                (stages_order.get(stages[stage_b].stage) orelse 0);
         }
 
         fn relink(self: *@This(), service: *Service) !void {
@@ -2122,16 +2259,21 @@ pub const Shader = struct {
                 });
                 if (result != 0) {
                     log.err("Failed to link program {x} (code {d})", .{ self.ref, result });
-                    return error.Link;
+                    return Error.LinkFailed;
                 }
             }
         }
 
-        fn renew(self: *@This(), service: *Service) !void {
+        fn renew(self: *@This(), service: *Service, params: State.Params) !void {
             try service.runInstrumentsPhase(.renewProgram, .{self.toOpaque()});
 
-            self.state.?.channels.renew();
-            self.state.?.params.deinit(service.allocator);
+            try self.state.?.renew(params, service.allocator);
+        }
+
+        pub fn selectOnly(self: *@This(), stage: *Stage) void {
+            for (self.stages.values()) |s| {
+                s.setSelected(s == stage);
+            }
         }
 
         pub fn toOpaque(self: *@This()) *declarations.instrumentation.Program {
@@ -2145,25 +2287,11 @@ pub const Shader = struct {
             }
         }
 
-        pub fn eql(self: *const @This(), other: *const @This()) bool {
-            if (self.stages != null and other.stages != null) {
-                if (self.stages.items.len != other.stages.items.len) {
-                    return false;
-                }
-                for (self.stages.items, other.stages.items) |s_ptr, o_ptr| {
-                    if (!s_ptr.eql(o_ptr)) {
-                        return false;
-                    }
-                }
-            }
-            return self.ref == other.ref;
-        }
-
         pub fn lenOr0(_: @This()) usize {
             return 0;
         }
 
-        pub fn revertInstrumentation(self: *@This(), service: *Service) !void {
+        pub fn revert(self: *@This(), service: *Service) !void {
             const allocator = service.allocator;
             const state = &(self.state orelse return);
             defer {
@@ -2174,60 +2302,8 @@ pub const Shader = struct {
             self.uniform_locations.clearRetainingCapacity();
             self.uniform_names.clearRetainingCapacity();
             // compile the shaders
-            var it = self.stages.valueIterator();
-            while (it.next()) |stage| {
-                if (stage.*.state) |stage_state| {
-                    try stage_state.deinit(service, stage.*);
-                    std.debug.assert(service.state.remove(stage.*.ref));
-                    stage.*.state = null;
-                } else {
-                    return;
-                }
-
-                const parts = stage.*.parts.items;
-                if (stage.*.compileHost) |compile| {
-                    var sources = try allocator.alloc(CString, parts.len);
-                    var lengths = try allocator.alloc(usize, parts.len);
-                    var paths = try allocator.alloc(?CString, parts.len);
-                    defer {
-                        for (sources, lengths, paths) |s, l, p| {
-                            allocator.free(s[0..l :0]);
-                            if (p) |pa| allocator.free(pa[0 .. std.mem.len(pa) + 1 :0]);
-                        }
-                        allocator.free(sources);
-                        allocator.free(lengths);
-                        allocator.free(paths);
-                    }
-                    var has_paths = false;
-                    for (parts, 0..) |*part, i| {
-                        const source = part.getSource();
-                        sources[i] = try allocator.dupeZ(u8, source orelse "");
-                        lengths[i] = if (source) |s| s.len else 0;
-                        paths[i] = if (part.tag) |t| blk: {
-                            has_paths = true;
-                            break :blk try t.fullPathAlloc(allocator, true);
-                        } else null;
-                    }
-                    const payload = declarations.shaders.StagePayload{
-                        .ref = stage.*.ref.toInt(),
-                        .paths = if (has_paths) paths.ptr else null,
-                        .compile = stage.*.compileHost,
-                        .context = stage.*.context,
-                        .count = parts.len,
-                        .language = stage.*.language,
-                        .sources = sources.ptr,
-                        .lengths = lengths.ptr,
-                        .stage = stage.*.stage,
-                        .save = stage.*.saveHost,
-                    };
-                    const status = compile(service.toOpaque(), payload, "", 0);
-
-                    if (status != 0) {
-                        log.err("Failed to compile program {x} shader {x} (code {d})", .{ self.ref, stage.*.ref, status });
-                    }
-                } else {
-                    log.warn("No function to compile shader {x} provided.", .{self.ref});
-                }
+            for (self.stages.values()) |stage| {
+                try stage.revert(service);
             }
             // Link the program
             if (self.link) |linkFunc| {
@@ -2243,7 +2319,7 @@ pub const Shader = struct {
                 });
                 if (result != 0) {
                     log.err("Failed to link to revert instrumentation for program {x}. Code {d}", .{ self.ref, result });
-                    return error.Link;
+                    return Error.LinkFailed;
                 }
             } else {
                 log.warn("No function to link program {x} provided.", .{self.ref}); // TODO forward logging to the connected client
@@ -2254,7 +2330,7 @@ pub const Shader = struct {
             return Program.ShaderIterator{
                 .program = self,
                 .current_parts = null,
-                .stages = self.stages.valueIterator(),
+                .stages = self.stages.values(),
             };
         }
 
@@ -2333,8 +2409,7 @@ pub const Shader = struct {
         }
 
         pub fn hasUntaggedNested(self: *const @This()) bool {
-            var iter = self.stages.valueIterator();
-            while (iter.next()) |parts| {
+            for (self.stages.values()) |parts| {
                 const shader = parts.items[0];
                 if (shader.tag == null) return true;
             }
@@ -2349,9 +2424,8 @@ pub const Shader = struct {
             // try tagged // TODO something better than linear scan
             switch (name) {
                 .tagged => |tag| {
-                    var iter = self.stages.valueIterator();
-                    while (iter.next()) |stage| {
-                        for (stage.*.parts.items, 0..) |*source, part| {
+                    for (self.stages.values()) |stage| {
+                        for (stage.parts.items, 0..) |*source, part| {
                             if (source.tag) |t| if (std.mem.eql(u8, t.name, tag)) {
                                 return DirOrStored.Content{
                                     .Nested = .{
@@ -2443,6 +2517,14 @@ pub const Shader = struct {
             fn deinit(self: *@This(), allocator: std.mem.Allocator) void {
                 self.channels.deinit(allocator);
                 self.params.deinit(allocator);
+            }
+
+            fn renew(self: *@This(), params: Params, allocator: std.mem.Allocator) !void {
+                self.uniforms_dirty = true;
+                self.channels.renew();
+                self.params.deinit(allocator);
+
+                self.params = try params.clone(allocator);
             }
 
             /// Input params for the instrumentation process
@@ -2559,9 +2641,10 @@ pub const Shader = struct {
 
         pub const ShaderIterator = struct {
             program: *const Program,
-            stages: StagesRefMap.ValueIterator,
+            stages: []*Stage,
             current_parts: ?[]SourcePart,
             part_index: usize = 0,
+            stage_index: usize = 0,
 
             pub fn next(self: *ShaderIterator) ?SourcePart.WithIndex {
                 // SAFETY: initialized in the loop
@@ -2569,9 +2652,11 @@ pub const Shader = struct {
                 var found = false;
                 const found_part: usize = while (!found) {
                     if (self.current_parts == null or self.current_parts.?.len <= self.part_index) {
-                        break while (self.stages.next()) |stage_i| { // find the first non-empty source
-                            if (stage_i.*.parts.items.len > 0) {
-                                self.current_parts = stage_i.*.parts.items;
+                        break while (self.stage_index < self.stages.len) { // find the first non-empty source
+                            defer self.stage_index += 1;
+                            const stage = self.stages[self.stage_index];
+                            if (stage.parts.items.len > 0) {
+                                self.current_parts = stage.parts.items;
                                 self.part_index = 0;
                                 part = &self.current_parts.?[self.part_index];
                                 break self.part_index;
@@ -2593,6 +2678,11 @@ pub const Shader = struct {
                 };
             }
         };
+    };
+
+    pub const Thread = struct {
+        thread: [3]usize = .{ 0, 0, 0 },
+        group: ?[3]usize = .{ 0, 0, 0 },
     };
 };
 
@@ -2732,10 +2822,9 @@ fn scanForPragmaDeshader(service: *Service, shader: *Shader.SourcePart, index: u
                                 if (bp.verified) { // if verified
                                     // push an event to the debugger
                                     if (commands.instance != null and commands.instance.?.hasClient()) {
-                                        commands.instance.?.sendEvent(
-                                            .breakpoint,
-                                            debug.BreakpointEvent{ .breakpoint = bp.toDAP(), .reason = .new },
-                                        ) catch {};
+                                        commands.instance.?.sendEvent(.{
+                                            .breakpoint = debug.BreakpointEvent{ .breakpoint = bp.toDAP(), .reason = .new },
+                                        }) catch {};
                                     } else {
                                         service.dirty_breakpoints.append(service.allocator, .{ shader.ref(), index, bp.id }) catch {};
                                     }
@@ -2819,8 +2908,8 @@ pub fn saveSource(service: *Service, locator: ResourceLocator, new: String, comp
             success = false;
             log.err("Probably failed to save shader {x} (code {d})", .{ shader.ref(), result });
         }
-    } else log.warn("No save function for shader {x}", .{shader.ref()});
-    try service.setSource(shader, try shader.stage.allocator.realloc(newZ[0..new.len], new.len), compile, link);
+    } else log.err("No save function for shader {x}", .{shader.ref()});
+    try service.setSource(shader, new, compile, link);
     if (!success) {
         return error.Unexpected;
     }
@@ -2883,6 +2972,8 @@ pub fn programAttachStage(service: *Service, ref: Shader.Program.Ref, stage: Sha
         if (service.Programs.all.get(ref)) |program| {
             try program.stages.put(service.allocator, existing_stage.key_ptr.*, existing_stage.value_ptr.*);
             existing_stage.value_ptr.*.program = program;
+            // sort the stages by the order they will be executed
+            program.stages.sortUnstable(program);
         } else {
             return error.TargetNotFound;
         }
@@ -2893,7 +2984,7 @@ pub fn programAttachStage(service: *Service, ref: Shader.Program.Ref, stage: Sha
 
 pub fn programDetachStage(service: *Service, ref: Shader.Program.Ref, stage: Shader.Stage.Ref) !void {
     if (service.Programs.all.get(ref)) |program| {
-        if (program.stages.fetchRemove(stage)) |s| {
+        if (program.stages.fetchSwapRemove(stage)) |s| {
             s.value.program = null;
             return;
         }
@@ -2920,10 +3011,10 @@ pub fn untag(service: *Service, path: ResourceLocator) !void {
 
 /// Must be called from the drawing thread
 pub fn revert(service: *Service) !void {
-    log.info("Reverting instrumentation", .{});
+    log.info("Reverting {s} instrumentation", .{service.name});
     var it = service.Programs.all.valueIterator();
     while (it.next()) |program| {
-        try program.*.revertInstrumentation(service);
+        try program.*.revert(service);
     }
 }
 
@@ -2933,7 +3024,7 @@ pub fn checkDebuggingOrRevert(service: *Service) bool {
         service.revert_requested = false;
         service.revert() catch |err| log.err("Failed to revert instrumentation: {} at {?}", .{ err, @errorReturnTrace() });
     }
-    return debugging;
+    return service.debugging;
 }
 
 const ShaderInfoForGLSLang = struct {
@@ -2968,17 +3059,27 @@ fn toGLSLangStage(stage: declarations.shaders.StageType) ShaderInfoForGLSLang {
     };
 }
 
-pub const default_scoped_instruments = blk: {
+pub const default_instruments = blk: {
+    var count = 0;
+
+    for (std.meta.declarations(instruments)) |decl| {
+        const instr_def = @field(instruments, decl.name);
+        if (@typeInfo(instr_def) == .@"struct" and @hasDecl(instr_def, "id")) {
+            count += 1;
+        }
+    }
+    var all: [count]Processor.Instrument = undefined;
+    var i = 0;
     var scoped_instruments = std.EnumMap(analyzer.parse.Tag, []const Processor.Instrument){};
     for (std.meta.declarations(instruments)) |decl| {
         const instr_def = @field(instruments, decl.name);
-        if (@typeInfo(instr_def) != .@"struct" or !@hasDecl(instr_def, "tag")) {
+        if (@typeInfo(instr_def) != .@"struct" or !@hasDecl(instr_def, "id")) {
             //probabaly not an instrument definition
             continue;
         }
         const instr = Processor.Instrument{
             .id = instr_def.id,
-            .tag = instr_def.tag,
+            .tag = if (@hasDecl(instr_def, "tag")) instr_def.tag else null,
             .dependencies = if (@hasField(instr_def, "dependencies")) &instr_def.dependencies else null,
             .collect = if (std.meta.hasMethod(instr_def, "collect")) &instr_def.collect else null,
             .constructors = if (std.meta.hasMethod(instr_def, "constructors")) &instr_def.constructors else null,
@@ -2991,13 +3092,21 @@ pub const default_scoped_instruments = blk: {
             .setup = if (std.meta.hasMethod(instr_def, "setup")) &instr_def.setup else null,
             .finally = if (std.meta.hasMethod(instr_def, "finally")) &instr_def.finally else null,
         };
-        if (scoped_instruments.get(instr_def.tag)) |existing| {
-            scoped_instruments.put(instr_def.tag, existing ++ .{instr});
-        } else {
-            scoped_instruments.put(instr_def.tag, &.{instr});
+        if (@hasDecl(instr_def, "tag")) {
+            if (scoped_instruments.get(instr_def.tag)) |existing| {
+                scoped_instruments.put(instr_def.tag, existing ++ .{instr});
+            } else {
+                scoped_instruments.put(instr_def.tag, &.{instr});
+            }
         }
+
+        defer i += 1;
+        all[i] = instr;
     }
-    break :blk scoped_instruments;
+    break :blk .{
+        .scoped = scoped_instruments,
+        .all = all,
+    };
 };
 
 fn RefMixin(comptime T: type, comptime prefix: String) type {

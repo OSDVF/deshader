@@ -288,8 +288,8 @@ pub const Scope = struct {
         self.variables.deinit(allocator);
     }
 
-    pub fn visibleFunction(self: *const @This(), overload: Symbol.Overload) ?Symbol {
-        return self.functions.get(overload) orelse if (self.parent) |p| p.visibleFunction(overload) else null;
+    pub fn userFunction(self: *const @This(), overload: Symbol.Overload) ?Symbol {
+        return self.functions.get(overload);
     }
 
     pub fn visibleType(self: *const @This(), name: String) ?Fields {
@@ -307,7 +307,7 @@ pub const Scope = struct {
         spec: *const analyzer.Spec,
         first_arg: ?Symbol.Content,
     ) !?Symbol.Content {
-        if (self.visibleFunction(overload)) |f| {
+        if (self.userFunction(overload)) |f| {
             return f.content;
         }
 
@@ -789,6 +789,7 @@ pub const Type = union(enum) {
 
                 else => {
                     var i: usize = 1;
+                    if (identifier.len <= 1) return null;
                     const base: Data = blk: switch (identifier[0]) {
                         'f' => switch (identifier[1]) { //float64_t, f64.., f32..
                             '6' => {
@@ -951,6 +952,15 @@ pub const Symbol = struct {
             }
         }
 
+        pub fn fromPayload(payload: decls.instrumentation.Type) @This() {
+            if (payload.array) |array| return .{ .array = Array{
+                .base = std.mem.span(payload.basic),
+                .dim = std.mem.span(@constCast(array)),
+            } };
+
+            return .{ .basic = std.mem.span(payload.basic) };
+        }
+
         pub fn format(
             self: @This(),
             comptime _: []const u8,
@@ -1025,7 +1035,24 @@ pub const Symbol = struct {
                 return h.final();
             }
 
-            pub const eql = std.hash_map.getAutoEqlFn(Overload, @This());
+            pub fn eql(_: @This(), a: Overload, b: Overload) bool {
+                if (!strEql(a.name, b.name)) return false;
+                if (a.parameters.len != b.parameters.len) return false;
+                for (a.parameters, b.parameters) |pa, pb| {
+                    switch (pa) {
+                        .basic => |basic| {
+                            if (pb != .basic) return false;
+                            if (!strEql(basic, pb.basic)) return false;
+                        },
+                        .array => |array| {
+                            if (pb != .array) return false;
+                            if (!strEql(array.base, pb.array.base)) return false;
+                            if (!std.mem.eql(usize, array.dim, pb.array.dim)) return false;
+                        },
+                    }
+                }
+                return true;
+            }
         };
     };
 };

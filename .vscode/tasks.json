@@ -90,7 +90,7 @@
             "args": [
                 "build",
                 "deshader",
-                "-Dmemory_safety=15",
+                "-DmemorySafety=15",
                 "-freference-trace",
                 "--summary",
                 "none"
@@ -131,7 +131,7 @@
                 "build",
                 "launcher",
                 "-freference-trace",
-                "-Dmemory_safety=15"
+                "-DmemorySafety=15"
             ],
             "problemMatcher": "$zig",
             "group": "build",
@@ -229,7 +229,7 @@
                 "examples",
                 "-freference-trace",
                 "-DlogInterception",
-                "-Dmemory_safety=15",
+                "-DmemorySafety=15",
                 "-Ddependencies=false",
                 "--summary",
                 "none"

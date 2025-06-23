@@ -158,7 +158,7 @@ const ext_js_address = "/deshader-vscode/dist/extension.js";
 pub fn createEditorProvider(port: u16, commands_uri: ?String, lsp_host: ?String) !*Provider {
     var provider = try Provider.create(common.allocator, .{ .port = port }, .{}, .{});
     const allocator = provider.arena.allocator();
-    provider.server.handler.allowed_origins = std.BufSet.init(allocator);
+    provider.server.handler.allowed_origins = std.BufSet.init(common.allocator);
 
     inline for (.{ "localhost", "127.0.0.1" }) |origin| {
         const concatOrigin = try std.fmt.allocPrint(
@@ -169,6 +169,7 @@ pub fn createEditorProvider(port: u16, commands_uri: ?String, lsp_host: ?String)
         defer allocator.free(concatOrigin);
         try provider.server.handler.allowed_origins.?.insert(concatOrigin);
     }
+    try provider.router.tryGet("/deshader-vscode/*", Provider.DirContext.handle, .{ .data = provider.dir });
 
     const dll_path = if (builtin.mode == .Debug) try resolveSelfDllTarget(allocator) else "";
 

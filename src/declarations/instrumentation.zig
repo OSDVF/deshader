@@ -68,7 +68,8 @@ pub const InstrumentClient = extern struct {
         readbacks: *const Readbacks,
         platform: *const Platform,
     ) usize,
-    onRestore: ?*const fn (service: *Service) usize,
+    /// Called before the backend is restored to the state it was before the instrumentation process.
+    onRestore: ?*const fn (service: *Service, program: *Program) usize,
 };
 
 pub const PlatformParamsGL = struct {

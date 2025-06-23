@@ -30,7 +30,7 @@ const builtin = @import("builtin");
 const gl = @import("gl");
 const options = @import("options");
 const decls = @import("../declarations.zig");
-const shaders = @import("../services/shaders.zig");
+const frontend = @import("../services/shaders.zig");
 const Processor = @import("../services/processor.zig");
 const gl_instruments = @import("gl_instruments.zig");
 const common = @import("common");
@@ -57,14 +57,19 @@ const ContextState = struct {
     // SAFETY: assigned after the context is created
     proc_table: gl.ProcTable = undefined,
     gl: loaders.GlBackend, // TODO: encapsulate the whole gl.zig into a backend-specific service
-    primitives_written_queries: std.ArrayListUnmanaged(gl.uint) = .empty,
+    queries: extern struct {
+        primitives: gl.uint = 0, // GL_PRIMITIVES_GENERATED​​
+        samples: gl.uint = 0, // GL_SAMPLES_PASSED​
+        time: gl.uint = 0, // GL_TIME_ELAPSED​
+    } = .{},
+    queries_xfb: std.ArrayListUnmanaged(gl.uint) = .empty, // GL_TRANSFORM_FEEDBACK_PRIMITIVES_WRITTEN​
 
     // memory for used indexed buffer binding indexed. OpenGL does not provide a standard way to query them.
     indexed_buffer_bindings: std.EnumMap(BufferType, usize) = .{},
     /// Maps buffer textures to the underlying buffer refs
     tex_buffers: std.AutoHashMapUnmanaged(gl.uint, gl.uint) = .empty,
     tex_target: std.AutoHashMapUnmanaged(gl.uint, gl.@"enum") = .empty,
-    search_paths: std.AutoHashMapUnmanaged(shaders.Shader.Stage.Ref, []String) = .empty,
+    search_paths: std.AutoHashMapUnmanaged(frontend.Shader.Stage.Ref, []String) = .empty,
 
     replacement_attachment_textures: [32]gl.uint = [_]gl.uint{0} ** 32,
     /// Readback buffers for supplying contents defined by `OutputStorage`s to `InstrumentClient`s
@@ -90,12 +95,12 @@ const ContextState = struct {
         return self.readbacks.getPtr(self.readbacks_cache.get(key).?);
     }
 
-    /// Fill with data from buffer or interface
+    /// Fill with data from buffer or interface into Readback
     fn hydrateReadback(
         self: *@This(),
         key: decls.instrumentation.ReadbackId,
         storage: *Processor.OutputStorage,
-        stage: *const shaders.Shader.Stage,
+        stage: *const frontend.Shader.Stage,
     ) !void {
         if (!storage.lazy) {
             const program_st = stage.program.?.state.?;
@@ -123,9 +128,15 @@ const ContextState = struct {
                     }
                 },
                 .buffer => |buffer| {
-                    gl.BindBuffer(gl.SHADER_STORAGE_BUFFER, @intCast(readback.ref));
+                    gl.BindBuffer(gl.COPY_READ_BUFFER, @intCast(readback.ref)); // to not destroy Storage Buffer bindings
                     // TODO: use mapBuffer
-                    gl.GetBufferSubData(gl.SHADER_STORAGE_BUFFER, @intCast(buffer.offset), @intCast(readback.data.len), readback.data.ptr);
+                    gl.GetBufferSubData(gl.COPY_READ_BUFFER, @intCast(buffer.offset), @intCast(readback.data.len), readback.data.ptr);
+                    if (common.logging.std_options.log_level == .debug) {
+                        log.debug(
+                            "Readback {x} begins {x} {x} {x} {x}",
+                            .{ key, readback.data[0], readback.data[1], readback.data[2], readback.data[3] },
+                        );
+                    }
                 },
             }
         }
@@ -143,8 +154,8 @@ const ContextState = struct {
 
         const prev_proc_table = gl.getCurrentProcTable();
         gl.makeProcTableCurrent(&s.proc_table);
-        gl.DeleteQueries(@intCast(s.primitives_written_queries.items.len), s.primitives_written_queries.items.ptr);
-        s.primitives_written_queries.deinit(common.allocator);
+        gl.DeleteQueries(@intCast(s.queries_xfb.items.len), s.queries_xfb.items.ptr);
+        s.queries_xfb.deinit(common.allocator);
 
         for (s.replacement_attachment_textures) |t| {
             if (t != 0) {
@@ -178,13 +189,13 @@ const Request = enum { BorrowContext };
 const Response = enum { ContextFree };
 
 /// API-backend wide state of instrumentation for all contexts. Indexed by the GL context address.
-var state: std.HashMapUnmanaged(*const shaders.BackendContext, ContextState, common.AddressContext(*const shaders.BackendContext), 80) = .empty;
+var state: std.HashMapUnmanaged(*const frontend.BackendContext, ContextState, common.AddressContext(*const frontend.BackendContext), 80) = .empty;
 var waiter = common.Waiter(Request, Response){};
 /// The initial value is usefor for comparing agains a different thread's service/context
-const no_service: *shaders = @constCast(@alignCast(@ptrCast(&null)));
+const no_service: *frontend = @constCast(@alignCast(@ptrCast(&null)));
 /// The global service instance which belongs to currently selected context.
 // SAFETY: assigned after a context is selected.
-pub threadlocal var current: *shaders = no_service;
+pub threadlocal var current: *frontend = no_service;
 
 // Functions to be wrapped by error handling
 const actions = struct {
@@ -269,9 +280,11 @@ const Snapshot = struct {
     copy_read: gl.uint = 0,
     copy_write: gl.uint = 0,
     /// The previous drawBuffers configuration
-    draw_buffers: [32]c_uint,
-    draw_buffers_len: c_uint,
-    pixel_pack_buffer: c_uint,
+    draw_buffers: [32]gl.uint,
+    draw_buffers_len: gl.uint,
+    ab: gl.uint = 0,
+    ebo: gl.uint = 0,
+    pixel_pack_buffer: gl.uint,
     pack: Pack,
     unpack: Pack,
     /// The previous read framebuffer binding
@@ -282,6 +295,7 @@ const Snapshot = struct {
     /// The previous renderbuffer binding
     rbo: gl.uint = 0,
     ssbo: gl.uint = 0,
+    vao: gl.uint = 0,
 
     /// Writable memory snapshot
     memory: Memory,
@@ -293,7 +307,7 @@ const Snapshot = struct {
         buffers: ObjectCache,
         renderbuffers: ObjectCache,
 
-        pub fn capture(program: *const shaders.Shader.Program, draw_buffers: *const [32]gl.uint) !@This() {
+        pub fn capture(program: *const frontend.Shader.Program, draw_buffers: *const [32]gl.uint) !@This() {
             const program_ref = program.ref.cast(gl.uint);
             const c_state = state.getPtr(current.context) orelse return error.NoState;
 
@@ -309,12 +323,17 @@ const Snapshot = struct {
                 while (i < count) : (i += 1) {
                     const param: gl.@"enum" = gl.BUFFER_BINDING;
                     // SAFETY: assigned right after by OpenGL
-                    var source: gl.uint = undefined; // get the binding number
-                    gl.GetProgramResourceiv(program_ref, gl.SHADER_STORAGE_BLOCK, i, 1, (&param)[0..1], 1, null, @ptrCast(&source));
-                    if (buffers.contains(source)) continue;
+                    var binding: gl.uint = undefined; // get the binding number
+                    gl.GetProgramResourceiv(program_ref, gl.SHADER_STORAGE_BLOCK, i, 1, (&param)[0..1], 1, null, @ptrCast(&binding));
+                    // SAFETY: assigned right after by OpenGL
+                    var ref: gl.int = undefined;
+                    gl.GetIntegeri_v(gl.SHADER_STORAGE_BUFFER_BINDING, binding, (&ref)[0..1]);
 
-                    if (source != 0) {
-                        copyBuffer(&buffers, source) catch continue;
+                    if (ref > 0) {
+                        const ref_uint: gl.uint = @intCast(ref);
+                        if (buffers.contains(ref_uint)) continue;
+                        if (c_state.readbacks_cache.contains(ref_uint)) continue; // This is a Deshader internal readback buffer
+                        copyBuffer(&buffers, ref_uint) catch continue;
                     }
                 }
             }
@@ -485,6 +504,7 @@ const Snapshot = struct {
             gl.GenBuffers(1, (&cache)[0..1]);
             gl.BindBuffer(gl.COPY_WRITE_BUFFER, cache);
             gl.BufferData(gl.COPY_WRITE_BUFFER, @intCast(size), null, gl.STREAM_COPY);
+            log.debug("Copying buffer {d} size {d} to cache {d}", .{ source, size, cache });
 
             gl.CopyBufferSubData(gl.COPY_READ_BUFFER, gl.COPY_WRITE_BUFFER, 0, 0, @intCast(size));
             try buffers.put(common.allocator, source, cache);
@@ -501,6 +521,7 @@ const Snapshot = struct {
         ) !void {
             if (textures.contains(.{ .name = texture, .layer = layer, .level = level })) return;
             if (textures.contains(.{ .name = texture, .layer = null, .level = level })) return;
+            if (c_state.readbacks_cache.contains(texture)) return; // This is a Deshader internal readback texture
 
             if (target == gl.TEXTURE_BUFFER) {
                 const buffer = c_state.tex_buffers.get(texture) orelse {
@@ -522,6 +543,8 @@ const Snapshot = struct {
                     glBindTexture(if (layer) |_| targetToLayer(real_target) orelse return error.NoLayerForTarget else real_target, cache);
 
                     const dim = getTextureSize(target, level);
+
+                    log.debug("Copying texture {d} to cache {d}", .{ texture, cache });
 
                     switch (real_target) {
                         gl.TEXTURE_1D, gl.PROXY_TEXTURE_1D => {
@@ -575,6 +598,7 @@ const Snapshot = struct {
             }
         }
 
+        // TODO: reuse GL objects in cache
         pub fn deinit(self: *Memory) void {
             {
                 var it = self.buffers.valueIterator();
@@ -646,6 +670,7 @@ const Snapshot = struct {
                     // SAFETY: assigned right below by OpenGL
                     var size: gl.int64 = 0;
                     gl.GetBufferParameteri64v(gl.COPY_READ_BUFFER, gl.BUFFER_SIZE, &size);
+                    log.debug("Restoring buffer {d} size {d}", .{ buffer.key_ptr.*, size });
 
                     gl.CopyBufferSubData(gl.COPY_READ_BUFFER, gl.COPY_WRITE_BUFFER, 0, 0, @intCast(size));
                 }
@@ -823,6 +848,7 @@ const Snapshot = struct {
         // SAFETY: assigned right after by OpenGL
         var max_length: gl.int = undefined;
         gl.GetProgramInterfaceiv(program, gl.PROGRAM_OUTPUT, gl.MAX_NAME_LENGTH, @ptrCast(&max_length));
+        if (max_length <= 0) return out_interface;
         // filter out used outputs
         {
             var i: gl.uint = 0;
@@ -886,16 +912,15 @@ const Snapshot = struct {
         }
     }
 
-    fn capture(program: *const shaders.Shader.Program) !@This() {
+    fn capture(program: *const frontend.Shader.Program) !@This() {
         //
         // Other configurations
         //
         var draw_buffers: [32]c_uint = [_]c_uint{0} ** 32;
         var draw_buffers_len: c_uint = 0;
 
-        var it = program.stages.valueIterator();
-        while (it.next()) |stage| {
-            const shader_stage = stage.*.stage;
+        for (program.stages.values()) |stage| {
+            const shader_stage = stage.stage;
 
             switch (shader_stage) {
                 .gl_fragment, .vk_fragment => {
@@ -944,6 +969,7 @@ const Snapshot = struct {
         }
 
         return Snapshot{
+            .ab = getUinteger(gl.ARRAY_BUFFER_BINDING) catch 0,
             .draw_buffers = draw_buffers,
             .draw_buffers_len = draw_buffers_len,
             .pack = getGlParams(Pack, "PACK_"),
@@ -955,31 +981,29 @@ const Snapshot = struct {
             //
             .copy_read = getUinteger(gl.COPY_READ_BUFFER_BINDING) catch 0,
             .copy_write = getUinteger(gl.COPY_WRITE_BUFFER_BINDING) catch 0,
+            .ebo = getUinteger(gl.ELEMENT_ARRAY_BUFFER_BINDING) catch 0,
             .pixel_pack_buffer = getUinteger(gl.PIXEL_PACK_BUFFER_BINDING) catch 0,
             .read_buffer = getUinteger(gl.READ_BUFFER) catch 0,
             .fbo = getUinteger(gl.FRAMEBUFFER_BINDING) catch 0,
             .read_fbo = getUinteger(gl.READ_FRAMEBUFFER_BINDING) catch 0,
             .rbo = getUinteger(gl.RENDERBUFFER_BINDING) catch 0,
             .ssbo = getUinteger(gl.SHADER_STORAGE_BUFFER_BINDING) catch 0,
+            .vao = getUinteger(gl.VERTEX_ARRAY_BINDING) catch 0,
         };
+    }
+
+    fn bindEssential(self: *const Snapshot) void {
+        gl.BindBuffer(gl.ARRAY_BUFFER, self.ab);
+        gl.BindBuffer(gl.ELEMENT_ARRAY_BUFFER, self.ebo);
+        gl.BindVertexArray(self.vao);
     }
 
     fn deinit(self: *Snapshot) void {
         self.memory.deinit();
     }
 
+    /// Restores the state of the backend to the state it was at the time of `Snapshot.capture`.
     fn restore(snapshot: *const Snapshot) !void {
-        log.debug("Restoring pipeline shapshot", .{});
-        for (current.instrument_clients.items) |*instrument| {
-            if (instrument.onRestore) |onRestore| {
-                const r = onRestore(current.toOpaque());
-
-                if (r != 0) {
-                    log.err("Instrumentation backend onRestore failed with result {d} at {?}", .{ r, @errorReturnTrace() });
-                }
-            }
-        }
-
         try snapshot.memory.restore();
 
         gl.DrawBuffers(@intCast(snapshot.draw_buffers_len), &snapshot.draw_buffers);
@@ -994,6 +1018,8 @@ const Snapshot = struct {
         // (un)pack parameters
         restoreGlParams(Pack, snapshot.pack, "PixelStorei", "PACK_");
         restoreGlParams(Pack, snapshot.unpack, "PixelStorei", "UNPACK_");
+
+        snapshot.bindEssential();
     }
 };
 
@@ -1059,49 +1085,77 @@ fn dispatchDebugDraw(
     }
 }
 
+/// The core of Debugging Loop implementation
+///
+/// - Find currently bound program
+/// - Instrumentation
+///     - Instruct the Instrumentation Runtime Frontend to perform the instrumentation of the program
+///         - It calls Instrumentation Processor, which calls Instrument Processors for each shader stage
+///     - Instrument Processors will
+///         - Add debug outputs to the shaders (framebuffer attachments, buffers)
+///         - Rewrite shader code to write into the debug outputs
+/// - Dispatch debugging draw calls and read the outputs while a breakpoint or a step is reached
+/// - Call the original draw call
+/// - Repeat...
 fn dispatchDebugImpl(
-    program: *shaders.Shader.Program,
+    program: *frontend.Shader.Program,
     comptime instrument_func: anytype,
     i_args: anytype,
     comptime dispatch_func: anytype,
     d_args: anytype,
     comptime xfb: bool,
 ) !void {
-    // Find currently bound shaders
-    // Instrumentation
-    // - Add debug outputs to the shaders (framebuffer attachments, buffers)
-    // - Rewrite shader code to write into the debug outputs
-    // - Dispatch debugging draw calls and read the outputs while a breakpoint or a step is reached
-    // Call the original draw call...
-
     var snapshot = try Snapshot.capture(program);
     defer snapshot.deinit();
     while (true) {
-        shaders.user_action = false;
+        current.user_action = false;
 
         // Instrument the currently bound program
         const instrumentation: decls.instrumentation.Result = try @call(.auto, instrument_func, i_args);
 
+        // Prepare Output Storages and Readbacks, also call `onBeforeDraw` Instrumentation Clients phase
         const platform = try prepareStorage(instrumentation, snapshot);
 
         if (xfb) {
-            beginXfbQueries();
+            beginQueries();
         }
+        snapshot.bindEssential();
         // Run the original draw/compute function
         @call(.auto, dispatch_func, d_args);
         if (xfb) {
-            endXfbQueries();
+            endQueries();
         }
 
         try processOutput(instrumentation, platform);
 
-        if (!shaders.user_action) {
+        if (current.user_action) {
             try snapshot.restore();
+        } else {
             break;
         }
-        // revert memory to the state as it was at the beginning of the draw call
-        try snapshot.restore();
     }
+    // revert memory and bindings to the state as it was at the beginning of the draw call
+    log.debug("Restoring pipeline shapshot for {}", .{program.ref});
+    for (current.instrument_clients.items) |*instrument| {
+        if (instrument.onRestore) |onRestore| {
+            const r = onRestore(current.toOpaque(), program.toOpaque());
+
+            if (r != 0) {
+                log.err("Instrumentation backend onRestore failed with result {d} at {?}", .{ r, @errorReturnTrace() });
+            }
+        }
+    }
+    // clear the readback buffers with "zero" flag
+    const c_state = state.getPtr(current.context).?;
+    for (program.stages.values()) |stage| {
+        if (stage.state) |st| for (st.channels.out.keys(), st.channels.out.values()) |key, channel| {
+            if (channel.zero and channel.location == .buffer) if (c_state.readbacks.getPtr(key)) |rb| {
+                clearReadbackBuffer(rb);
+            };
+        };
+    }
+    try snapshot.restore();
+
     // Run the original draw/compute function without the instrumentation
     @call(.auto, dispatch_func, d_args);
 }
@@ -1109,8 +1163,8 @@ fn dispatchDebugImpl(
 fn instrumentDraw(
     vertices: gl.int,
     instances: gl.sizei,
-    program: *shaders.Shader.Program,
-    params: shaders.Shader.Program.State.Params.Context,
+    program: *frontend.Shader.Program,
+    params: frontend.Shader.Program.State.Params.Context,
 ) !decls.instrumentation.Result {
     return program.instrument(current, .{
         .vertices = @intCast(vertices),
@@ -1120,7 +1174,7 @@ fn instrumentDraw(
     });
 }
 
-fn instrumentCompute(sizes: [6]usize, program: *shaders.Shader.Program, general_params: GeneralParams) !decls.instrumentation.Result {
+fn instrumentCompute(sizes: [6]usize, program: *frontend.Shader.Program, general_params: GeneralParams) !decls.instrumentation.Result {
     var empty = std.ArrayListUnmanaged(usize){};
     defer empty.deinit(common.allocator);
     const c_state = state.getPtr(current.context).?;
@@ -1421,7 +1475,7 @@ fn prepareStorage(instrumentation: decls.instrumentation.Result, snapshot: Snaps
     // TODO do not perform this when no instrumentation occured
     if (instrumentation.instrumented) {
         if (commands.instance) |comm| {
-            try comm.sendEvent(.invalidated, debug.InvalidatedEvent{ .areas = &.{debug.InvalidatedEvent.Areas.threads} });
+            try comm.sendEvent(.{ .invalidated = debug.InvalidatedEvent{ .areas = &.{debug.InvalidatedEvent.Areas.threads} } });
         }
     }
     const c_state = state.getPtr(current.context) orelse return error.NoState;
@@ -1440,11 +1494,10 @@ fn prepareStorage(instrumentation: decls.instrumentation.Result, snapshot: Snaps
 
     // SAFETY: assigned in the loop (maybe)
     var result: decls.instrumentation.PlatformParamsGL = undefined;
-    const program = shaders.Shader.Program.fromOpaque(instrumentation.program);
+    const program = frontend.Shader.Program.fromOpaque(instrumentation.program);
     const p_state = &program.state.?;
-    var it = program.stages.valueIterator();
-    while (it.next()) |stage| { // for each shader stage (in random order)
-        var instr_state = stage.*.state.?;
+    for (program.stages.values()) |stage| { // for each shader stage (in random order)
+        var instr_state = stage.state orelse continue;
         //
         // Prepare storages and readbacks
         //
@@ -1465,7 +1518,7 @@ fn prepareStorage(instrumentation: decls.instrumentation.Result, snapshot: Snaps
 
             switch (stor.location) {
                 .interface => |interface| { // `id` should be the last attachment index
-                    switch (stage.*.stage) {
+                    switch (stage.stage) {
                         .gl_fragment, .vk_fragment => {
                             // append to debug draw buffers spec
                             {
@@ -1484,6 +1537,7 @@ fn prepareStorage(instrumentation: decls.instrumentation.Result, snapshot: Snaps
                                     gl.GenTextures(1, (&new)[0..1]);
                                     gl.BindTexture(gl.TEXTURE_2D, new);
                                     readback.value_ptr.ref = new; // cast to u64
+                                    log.info("Created debug texture {d} for {} key {x}", .{ new, stage.ref, key });
                                 }
                                 const format = formatToPlatform(interface.format);
                                 gl.TexImage2D(
@@ -1507,6 +1561,7 @@ fn prepareStorage(instrumentation: decls.instrumentation.Result, snapshot: Snaps
                                     gl.GenFramebuffers(1, (&result.fbo)[0..1]);
                                 }
                                 gl.BindFramebuffer(gl.FRAMEBUFFER, result.fbo);
+                                log.debug("Created debug FBO {d}", .{result.fbo});
                                 //create depth and stencil attachment
                                 // SAFETY: assigned right after by OpenGL
                                 var depth_stencil: gl.uint = undefined;
@@ -1554,8 +1609,23 @@ fn prepareStorage(instrumentation: decls.instrumentation.Result, snapshot: Snaps
                         var new: gl.uint = undefined;
                         gl.GenBuffers(1, (&new)[0..1]);
                         gl.BindBufferBase(gl.SHADER_STORAGE_BUFFER, @intCast(buffer.binding), new);
-                        gl.BufferStorage(gl.SHADER_STORAGE_BUFFER, @intCast(readback.value_ptr.data.len), null, gl.CLIENT_STORAGE_BIT);
+                        log.info("Created debug buffer {d} for {} key {x}", .{ new, stage.ref, key });
+                        if (isProcLoaded("BufferStorage")) {
+                            gl.BufferStorage(gl.SHADER_STORAGE_BUFFER, @intCast(readback.value_ptr.data.len), null, gl.CLIENT_STORAGE_BIT);
+                        } else {
+                            gl.BufferData(gl.SHADER_STORAGE_BUFFER, @intCast(readback.value_ptr.data.len), null, gl.STATIC_READ);
+                        }
                         readback.value_ptr.ref = new; // cast to u64
+
+                        if (common.logging.std_options.log_level == .debug) {
+                            // SAFETY: assigned right below
+                            var size: gl.int = undefined;
+                            gl.GetBufferParameteriv(gl.SHADER_STORAGE_BUFFER, gl.BUFFER_SIZE, &size);
+                            log.debug("{d} size {d} bytes", .{ new, size });
+                        }
+                    }
+                    if (stor.zero) {
+                        clearReadbackBuffer(readback.value_ptr);
                     }
                 },
             }
@@ -1587,6 +1657,19 @@ fn prepareStorage(instrumentation: decls.instrumentation.Result, snapshot: Snaps
         gl.DrawBuffers(@as(gl.sizei, @intCast(draw_buffers_len)), &draw_buffers);
     }
     return result;
+}
+
+fn clearReadbackBuffer(readback: *const decls.instrumentation.Readback) void {
+    gl.BindBuffer(gl.COPY_WRITE_BUFFER, @intCast(readback.ref));
+    if (isProcLoaded("ClearBufferData")) {
+        var zero: u32 = 0;
+        // This should exist in same circumstances as gl.BufferStorage that was used to create it
+        gl.ClearBufferData(gl.COPY_WRITE_BUFFER, gl.R32UI, gl.RED_INTEGER, gl.UNSIGNED_INT, &zero);
+    } else {
+        // TODO more efficient zeroing? if exists...
+        @memset(readback.data, 0);
+        gl.BufferData(gl.COPY_WRITE_BUFFER, @intCast(readback.data.len), readback.data.ptr, gl.STATIC_READ);
+    }
 }
 
 /// Impement glReadnPixels for contexts older than Gl 4.5 and set pixel pack parameters to defaults
@@ -1635,13 +1718,12 @@ fn processOutput(instrumentation: decls.instrumentation.Result, platform: decls.
     const c_state = state.getPtr(current.context).?;
     gl.MemoryBarrier(gl.BUFFER_UPDATE_BARRIER_BIT | gl.FRAMEBUFFER_BARRIER_BIT);
 
-    const program = shaders.Shader.Program.fromOpaque(instrumentation.program);
+    const program = frontend.Shader.Program.fromOpaque(instrumentation.program);
 
-    var it = program.stages.valueIterator();
-    while (it.next()) |stage| {
-        const st = stage.*.state orelse continue;
+    for (program.stages.values()) |stage| {
+        const st = stage.state orelse continue;
         for (st.channels.out.keys(), st.channels.out.values()) |key, stor| {
-            try c_state.hydrateReadback(key, stor, stage.*);
+            try c_state.hydrateReadback(key, stor, stage);
         }
     }
     for (current.instrument_clients.items) |*instrument| {
@@ -1676,7 +1758,15 @@ fn getGeneralParams(program_ref: gl.uint) !GeneralParams {
         // SAFETY: assigned right after by OpenGL
         var binding: gl.uint = undefined; // get the binding number
         gl.GetProgramResourceiv(program_ref, gl.SHADER_STORAGE_BLOCK, @intCast(i), 1, &param, 1, null, @ptrCast(&binding));
-        try used_buffers.append(common.allocator, binding);
+        // Get the buffer object bound to that point
+        // SAFETY: assigned right after by OpenGL
+        var buffer: gl.int = undefined;
+        gl.GetIntegeri_v(gl.SHADER_STORAGE_BUFFER_BINDING, binding, @ptrCast(&buffer));
+
+        const c_state = state.get(current.context).?;
+        if (buffer < 0 or !c_state.readbacks_cache.contains(@intCast(buffer))) {
+            try used_buffers.append(common.allocator, binding);
+        }
     }
 
     return GeneralParams{ .used_buffers = used_buffers };
@@ -1711,7 +1801,7 @@ fn getFrambufferSize(fbo: gl.uint) [2]gl.int {
     return result;
 }
 
-fn getContextParams(program: *shaders.Shader.Program) !shaders.Shader.Program.State.Params.Context {
+fn getContextParams(program: *frontend.Shader.Program) !frontend.Shader.Program.State.Params.Context {
     const c_state = state.getPtr(current.context) orelse return error.NoState;
 
     // Check if transform feedback is active -> no fragment shader will be executed
@@ -1733,40 +1823,12 @@ fn getContextParams(program: *shaders.Shader.Program) !shaders.Shader.Program.St
     // Get screen size
     const screen = if (some_feedback_buffer == 0) getFrambufferSize(current_fbo) else [_]gl.int{ 0, 0 };
     const general_params = try getGeneralParams(program.ref.cast(gl.uint));
-
-    var used_fragment_interface = std.ArrayListUnmanaged(usize){};
-    //TODO var used_vertex_interface = std.ArrayListUnmanaged(usize){};
-
-    var stages_it = program.stages.valueIterator();
-    var has_fragment_shader = false;
-    while (stages_it.next()) |stage| {
-        if (stage.*.stage.isFragment()) {
-            has_fragment_shader = true;
-            break;
-        }
-    }
-
-    if (has_fragment_shader) {
-        const rast_discard = gl.IsEnabled(gl.RASTERIZER_DISCARD);
-        if (rast_discard == gl.TRUE) {
-            //used_vertex_interface = try getOutputInterface(@intCast(program.ref));
-            gl.Disable(gl.RASTERIZER_DISCARD);
-            used_fragment_interface = try Snapshot.getOutputInterface(program.ref.cast(gl.uint));
-            gl.Enable(gl.RASTERIZER_DISCARD);
-        } else {
-            used_fragment_interface = try Snapshot.getOutputInterface(program.ref.cast(gl.uint));
-            gl.Enable(gl.RASTERIZER_DISCARD);
-            //used_vertex_interface = try getOutputInterface(@intCast(program.ref));
-            gl.Disable(gl.RASTERIZER_DISCARD);
-        }
-    } else {
-        //used_vertex_interface = try getOutputInterface(@intCast(program.ref));
-    }
+    const used_interface = try Snapshot.getOutputInterface(program.ref.cast(gl.uint));
     const screen_u = [_]usize{ @intCast(screen[0]), @intCast(screen[1]) };
 
     var buffer_mode: gl.int = 0;
     gl.GetProgramiv(program.ref.cast(gl.uint), gl.TRANSFORM_FEEDBACK_BUFFER_MODE, &buffer_mode);
-    return shaders.Shader.Program.State.Params.Context{
+    return frontend.Shader.Program.State.Params.Context{
         .max_attachments = c_state.max.attachments,
         .max_buffers = @intCast(c_state.max.buffers),
         .max_xfb = if (buffer_mode == gl.SEPARATE_ATTRIBS)
@@ -1776,43 +1838,61 @@ fn getContextParams(program: *shaders.Shader.Program) !shaders.Shader.Program.St
         .search_paths = c_state.search_paths,
         .screen = screen_u,
         .used_buffers = general_params.used_buffers,
-        .used_interface = used_fragment_interface,
+        .used_interface = used_interface,
     };
 }
 
-fn beginXfbQueries() void {
+/// Suspends the thread that calls this function and sends `event` to the Command System.
+/// Waits for `commands.unPause` call.
+pub fn eventBreak(event: commands.Event) !void { // TODO defer to the end of the debugging loop
+    if (commands.instance) |comm| {
+        try comm.eventBreak(event, waiterServe);
+    } else log.debug("No commands server instance", .{});
+}
+
+fn beginQueries() void {
     const c_state = state.getPtr(current.context).?;
-    const queries = &c_state.primitives_written_queries;
+
+    gl.BeginQuery(gl.PRIMITIVES_GENERATED, c_state.queries.primitives);
+    gl.BeginQuery(gl.SAMPLES_PASSED, c_state.queries.samples);
+    gl.BeginQuery(gl.TIME_ELAPSED, c_state.queries.time);
+
+    const xfb = &c_state.queries_xfb;
     // TODO handle stale queries from previous frame
     for (0..@intCast(c_state.max.xfb.buffers)) |i| {
         var xfb_stream: gl.int = 0;
         // check if some buffer is bound to the stream `i`
         gl.GetIntegeri_v(gl.TRANSFORM_FEEDBACK_BUFFER_BINDING, @intCast(i), (&xfb_stream)[0..1]);
         if (xfb_stream != 0) {
-            queries.ensureTotalCapacity(common.allocator, i) catch |err| {
+            xfb.ensureTotalCapacity(common.allocator, i) catch |err| {
                 log.err("Failed to allocate memory for xfb queries: {}", .{err});
                 return;
             };
-            const len = queries.items.len;
+            const len = xfb.items.len;
             const none = std.math.maxInt(gl.uint);
             if (len <= i) {
-                queries.expandToCapacity();
+                xfb.expandToCapacity();
                 for (len..i) |q| {
-                    queries.items[q] = none;
+                    xfb.items[q] = none;
                 }
             }
-            if (queries.items[i] == none) {
-                gl.GenQueries(1, (&queries.items[i])[0..1]);
+            if (xfb.items[i] == none) {
+                gl.GenQueries(1, (&xfb.items[i])[0..1]);
             }
-            gl.BeginQueryIndexed(gl.TRANSFORM_FEEDBACK_PRIMITIVES_WRITTEN, @intCast(i), queries.items[i]);
+            gl.BeginQueryIndexed(gl.TRANSFORM_FEEDBACK_PRIMITIVES_WRITTEN, @intCast(i), xfb.items[i]);
         }
     }
 }
 
-fn endXfbQueries() void {
+fn endQueries() void {
     const c_state = state.getPtr(current.context).?;
-    const queries = &c_state.primitives_written_queries;
-    for (queries.items, 0..) |q, i| { // TODO streams vs buffers
+
+    gl.EndQuery(gl.PRIMITIVES_GENERATED);
+    gl.EndQuery(gl.SAMPLES_PASSED);
+    gl.EndQuery(gl.TIME_ELAPSED);
+
+    const xfb = &c_state.queries_xfb;
+    for (xfb.items, 0..) |q, i| { // TODO streams vs buffers
         if (q != std.math.maxInt(gl.uint)) {
             gl.EndQueryIndexed(gl.TRANSFORM_FEEDBACK_PRIMITIVES_WRITTEN, @intCast(i));
         }
@@ -1878,7 +1958,6 @@ pub fn waiterServe() void {
                 if (context_released) {
                     _ = callConcatArgs(gl_backend.make_current[0], params, .{prev_context});
                 }
-                // makeCurrent(gl_backend, params, current.context);
             }
         },
     }
@@ -2241,7 +2320,7 @@ pub export fn glDrawTransformFeedback(mode: gl.@"enum", id: gl.uint) callconv(.c
 
     defer endFrame();
     if (beginFrame()) {
-        const query = state.getPtr(current.context).?.primitives_written_queries.items[0];
+        const query = state.getPtr(current.context).?.queries_xfb.items[0];
         // get GL_TRANSFORM_FEEDBACK_PRIMITIVES_WRITTEN
         // SAFETY: assigned right after by OpenGL
         var primitiveCount: gl.int = undefined;
@@ -2258,7 +2337,7 @@ pub export fn glDrawTransformFeedbackInstanced(mode: gl.@"enum", id: gl.uint, in
 
     defer endFrame();
     if (beginFrame()) {
-        const query = state.getPtr(current.context).?.primitives_written_queries.items[0];
+        const query = state.getPtr(current.context).?.queries_xfb.items[0];
         // get GL_TRANSFORM_FEEDBACK_PRIMITIVES_WRITTEN
         // SAFETY: assigned right after by OpenGL
         var primitiveCount: gl.int = undefined;
@@ -2275,7 +2354,7 @@ pub export fn glDrawTransformFeedbackStream(mode: gl.@"enum", id: gl.uint, strea
 
     defer endFrame();
     if (beginFrame()) {
-        const query = state.getPtr(current.context).?.primitives_written_queries.items[stream];
+        const query = state.getPtr(current.context).?.queries_xfb.items[stream];
         // get GL_TRANSFORM_FEEDBACK_PRIMITIVES_WRITTEN
         // SAFETY: assigned right after by OpenGL
         var primitiveCount: gl.int = undefined;
@@ -2292,7 +2371,7 @@ pub export fn glDrawTransformFeedbackStreamInstanced(mode: gl.@"enum", id: gl.ui
 
     defer endFrame();
     if (beginFrame()) {
-        const query = state.getPtr(current.context).?.primitives_written_queries.items[stream];
+        const query = state.getPtr(current.context).?.queries_xfb.items[stream];
         // get GL_TRANSFORM_FEEDBACK_PRIMITIVES_WRITTEN
         // SAFETY: assigned right after by OpenGL
         var primitiveCount: gl.int = undefined;
@@ -2402,7 +2481,7 @@ fn wrapErrorHandling(comptime function: anytype, _args: anytype) void {
 }
 
 fn defaultCompileShader(s: *decls.types.Service, source: decls.shaders.StagePayload, instrumented: CString, length: i32) callconv(.c) u8 {
-    const service = shaders.fromOpaque(s);
+    const service = frontend.fromOpaque(s);
     if (current != service and waiter.request(.BorrowContext) != .ContextFree) {
         log.err("Could not request borrowing context from the drawing thead.", .{});
         return 3;
@@ -2431,7 +2510,7 @@ fn defaultCompileShader(s: *decls.types.Service, source: decls.shaders.StagePayl
         } else null;
         defer if (lengths_i32) |l| common.allocator.free(l);
         gl.ShaderSource(shader, @intCast(source.count), source.sources orelse {
-            log.err("No sources provided for shader {d}", .{shader});
+            log.err("No sources provided for {}", .{shader});
             return 1;
         }, if (lengths_i32) |l| l.ptr else null);
     }
@@ -2455,23 +2534,23 @@ fn defaultCompileShader(s: *decls.types.Service, source: decls.shaders.StagePayl
                 log.warn("Failed to join shader paths: {any}", .{err});
             }
         }
-        log.info("Shader {d} at path '{?s}' info:\n{s}", .{ shader, paths, info_log });
+        log.info("{} at path '{?s}' info:\n{s}", .{ source.ref, paths, info_log });
         if (paths) |p| {
             common.allocator.free(p);
         }
         if (length > 0) {
-            log.debug("Shader {d} instrumented source: {s}", .{ shader, instrumented[0..@intCast(length)] });
+            log.debug("{} instrumented source: {s}", .{ source.ref, instrumented[0..@intCast(length)] });
         }
         for (0..source.count) |i| {
             const part = source.sources.?[i];
-            log.debug("Shader {d} original source {d}: {s}", .{ shader, i, part[0..if (source.lengths) |l| l[i] else std.mem.len(part)] });
+            log.debug("{} original source {d}: {s}", .{ source.ref, i, part[0..if (source.lengths) |l| l[i] else std.mem.len(part)] });
         }
 
         // SAFETY: assigned right after by OpenGL
         var success: gl.int = undefined;
         gl.GetShaderiv(shader, gl.COMPILE_STATUS, &success);
         if (success == 0) {
-            log.err("Shader {d} compilation failed", .{shader});
+            log.err("{} compilation failed", .{source.ref});
             return 1;
         }
     }
@@ -2479,7 +2558,7 @@ fn defaultCompileShader(s: *decls.types.Service, source: decls.shaders.StagePayl
 }
 
 fn defaultGetCurrentSource(s: *decls.types.Service, _: ?*anyopaque, ref: u64, _: ?CString, _: usize) callconv(.c) ?CString {
-    const service = shaders.fromOpaque(s);
+    const service = frontend.fromOpaque(s);
     const c_state = state.getPtr(service.context) orelse return null;
 
     if (current != service and waiter.request(.BorrowContext) != .ContextFree) {
@@ -2499,10 +2578,10 @@ fn defaultGetCurrentSource(s: *decls.types.Service, _: ?*anyopaque, ref: u64, _:
     // TODO bind the correct context
     gl.GetShaderiv(shader, gl.SHADER_SOURCE_LENGTH, &length);
     if (length == 0) {
-        log.err("Shader {d} has no source", .{shader});
+        log.err("{} has no source", .{shader});
         return null;
     }
-    const source: [*:0]gl.char = common.allocator.allocSentinel(gl.char, @intCast(length), 0) catch |err| {
+    const source: [*:0]gl.char = common.allocator.allocSentinel(gl.char, @intCast(length - 1), 0) catch |err| {
         log.err("Failed to allocate memory for shader source: {any}", .{err});
         return null;
     };
@@ -2513,7 +2592,7 @@ fn defaultGetCurrentSource(s: *decls.types.Service, _: ?*anyopaque, ref: u64, _:
 
 /// If count is 0, the function will only link the program. Otherwise it will attach the shaders in the order they are stored in the payload.
 fn defaultLink(s: *decls.types.Service, self: decls.shaders.ProgramPayload) callconv(.c) u8 {
-    const service = shaders.fromOpaque(s);
+    const service = frontend.fromOpaque(s);
     const c_state = state.getPtr(service.context) orelse return 3;
 
     if (current != service and waiter.request(.BorrowContext) != .ContextFree) {
@@ -2531,7 +2610,7 @@ fn defaultLink(s: *decls.types.Service, self: decls.shaders.ProgramPayload) call
     while (i < self.count) : (i += 1) {
         gl.AttachShader(program, @intCast(self.shaders.?[i]));
         if (gl.GetError() != gl.NO_ERROR) {
-            log.err("Failed to attach shader {d} to program {d}", .{ self.shaders.?[i], program });
+            log.err("Failed to attach {} to program {d}", .{ self.shaders.?[i], program });
             return 1;
         }
     }
@@ -2603,7 +2682,7 @@ pub export fn glCreateShader(stage: gl.@"enum") callconv(.c) gl.uint {
 
     const new_platform_source = gl.CreateShader(stage);
 
-    const ref: shaders.Shader.Stage.Ref = @enumFromInt(new_platform_source);
+    const ref: frontend.Shader.Stage.Ref = @enumFromInt(new_platform_source);
     if (current.Shaders.appendUntagged(ref)) |new| {
         if (new.new) {
             new.container.ref = ref;
@@ -3571,7 +3650,7 @@ pub export fn glDebugMessageInsert(
                 const real_length = realLength(length, buf);
                 var it = std.mem.splitSequence(u8, buf.?[0..real_length], "<-");
                 if (it.next()) |real_path| {
-                    if (!(current.removeWorkspacePath(real_path, if (it.next()) |v| shaders.ResourceLocator.parse(v) catch |err|
+                    if (!(current.removeWorkspacePath(real_path, if (it.next()) |v| frontend.ResourceLocator.parse(v) catch |err|
                         return errors.removeWorkspacePath(buf.?[0..real_length], err) else null) catch false))
                     {
                         errors.removeWorkspacePath(buf.?[0..real_length], error.@"No such real path in workspace");
@@ -3588,7 +3667,7 @@ pub export fn glDebugMessageInsert(
 }
 
 /// Calls a function from the OpenGL context if it is available
-fn callIfLoaded(comptime proc: String, a: anytype) VoidOrOptional(ReturnType(@field(gl, proc))) {
+pub fn callIfLoaded(comptime proc: String, a: anytype) VoidOrOptional(ReturnType(@field(gl, proc))) {
     const proc_proc = @field(gl, proc);
     const proc_ret = ReturnType(proc_proc);
     const target_args = @typeInfo(@TypeOf(proc_proc)).@"fn".params.len;
@@ -3609,7 +3688,7 @@ fn callIfLoaded(comptime proc: String, a: anytype) VoidOrOptional(ReturnType(@fi
     return if (isProcLoaded(proc)) @call(.auto, proc_proc, a) else voidOrNull(proc_ret);
 }
 
-fn isProcLoaded(comptime proc: String) bool {
+pub fn isProcLoaded(comptime proc: String) bool {
     return if (state.getPtr(current.context)) |s| @intFromPtr(@field(s.proc_table, proc)) != 0 else false;
 }
 
@@ -3861,7 +3940,7 @@ noinline fn dumpProcTableErrors(c_state: *ContextState) void {
     }
 }
 
-fn tagEvent(_: ?*const anyopaque, event: shaders.ResourceLocator.TagEvent, _: std.mem.Allocator) anyerror!void {
+fn tagEvent(_: ?*const anyopaque, event: frontend.ResourceLocator.TagEvent, _: std.mem.Allocator) anyerror!void {
     const name = event.locator.name().?;
     callIfLoaded("ObjectLabel", .{
         @as(gl.@"enum", if (event.locator == .programs) gl.PROGRAM else gl.SHADER),
@@ -3958,7 +4037,7 @@ fn switchContext(gl_backend_union: loaders.GlBackend, ctx: *const anyopaque) ?*c
 /// Initializes the internal procedure table, instrumentation frontend service, registers all instruments.
 pub fn makeCurrent(comptime api: anytype, params: anytype, c: ?*const anyopaque) !void {
     if (c) |context| {
-        current = try shaders.getOrAddService(@ptrCast(context), common.allocator);
+        current = try frontend.getOrAddService(@ptrCast(context), common.allocator);
         const result = try state.getOrPut(common.allocator, @ptrCast(context));
         const c_state = result.value_ptr;
         const gl_backend = @unionInit(loaders.GlBackend, api.name, params);
@@ -3992,6 +4071,9 @@ pub fn makeCurrent(comptime api: anytype, params: anytype, c: ?*const anyopaque)
             gl.makeProcTableCurrent(&c_state.proc_table);
 
             log.debug("Initializing service {s} for context {x}", .{ current.name, @intFromPtr(context) });
+
+            // initialize query objects
+            gl.GenQueries(3, @ptrCast(&c_state.queries));
 
             // Check for supported features of this context
             current.support = check: {
@@ -4034,12 +4116,11 @@ pub fn makeCurrent(comptime api: anytype, params: anytype, c: ?*const anyopaque)
 
             // Register all instruments
             // TODO specify Instrument external API
-            var it = @constCast(&shaders.default_scoped_instruments).iterator();
-            while (it.next()) |entry| {
-                for (entry.value.*) |instr| {
-                    try current.addInstrument(instr);
-                }
+
+            for (frontend.default_instruments.all) |instr| {
+                try current.addInstrument(instr);
             }
+
             for (default_instrument_clients) |instr| {
                 try current.addInstrumentClient(instr);
             }
@@ -4057,16 +4138,16 @@ fn noContextError(location: std.builtin.SourceLocation) void {
 fn contextInvalidatedEvent() !void {
     // Send a notification to debug adapter client
     if (commands.instance) |cl| {
-        try cl.sendEvent(.invalidated, debug.InvalidatedEvent{ .areas = &.{.contexts}, .numContexts = shaders.servicesCount() });
+        try cl.sendEvent(.{ .invalidated = debug.InvalidatedEvent{ .areas = &.{.contexts}, .numContexts = frontend.servicesCount() } });
     }
 }
 
 fn deleteContext(c: *const anyopaque, api: anytype, arg: anytype) bool {
-    if (shaders.getService(@ptrCast(c))) |s| {
+    if (frontend.getService(@ptrCast(c))) |s| {
         log.info("Deleting context {x} with service {s}", .{ @intFromPtr(c), s.name });
         if (state.getPtr(s.context)) |c_state| c_state.deinit();
         std.debug.assert(state.remove(s.context));
-        std.debug.assert(shaders.removeService(@ptrCast(c)));
+        std.debug.assert(frontend.removeService(@ptrCast(c)));
         // Send a notification to debug adapter client
         contextInvalidatedEvent() catch {};
     }
@@ -4075,7 +4156,7 @@ fn deleteContext(c: *const anyopaque, api: anytype, arg: anytype) bool {
 
 pub fn deinit() void {
     // there shouldn't be any services left if the host app has called deleteContext for all contexts, but to make sure...
-    shaders.deinitServices(common.allocator);
+    frontend.deinitServices(common.allocator);
     contextInvalidatedEvent() catch {};
     var per_context_it = state.valueIterator();
     while (per_context_it.next()) |s| {
@@ -4144,8 +4225,8 @@ fn ErrorWrapper(comptime InstrumentClient: anytype) type {
             };
             return 0;
         }
-        pub fn onRestore(service: *decls.types.Service) usize {
-            InstrumentClient.onRestore(@alignCast(@ptrCast(service))) catch |err| {
+        pub fn onRestore(service: *decls.types.Service, program: *frontend.Shader.Program) usize {
+            InstrumentClient.onRestore(@alignCast(@ptrCast(service)), program.toOpaque()) catch |err| {
                 log.err("Failed onRestore callback for instrument {s}: {} at {?}", .{ @typeName(InstrumentClient), err, @errorReturnTrace() });
                 return @intFromError(err);
             };

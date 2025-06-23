@@ -1184,7 +1184,7 @@ pub const StackFrame = struct {
     instructionPointerReference: ?String = null,
     ///  The module associated with this frame, if any.
     /// usize | String
-    moduleId: ?String = null,
+    moduleId: ?usize = null,
     /// 'normal' | 'label' | 'subtle'
     presentationHint: ?String = null,
 };

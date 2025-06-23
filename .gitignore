@@ -4,3 +4,4 @@ build/
 .vs/
 imgui.ini
 .zed/
+.groupedtimelineinclude

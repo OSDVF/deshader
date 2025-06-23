@@ -234,8 +234,7 @@ pub fn main() !u8 {
                 ),
                 .linux => resolve: {
                     if (c.dlinfo(deshader_lib.inner.handle, c.RTLD_DI_ORIGIN, @ptrCast(deshader_path_buffer)) != 0) {
-                        const err = c.dlerror();
-                        log.err("Failed to get deshader library path: {s}", .{err});
+                        log.err("Failed to get deshader library path. Error: {?s}", .{common.C.dlerror()});
                         return error.DeshaderPathResolutionFailed;
                     }
                     break :resolve try path.join(
@@ -405,8 +404,8 @@ pub fn main() !u8 {
                 else => {},
             }
             gui.editorWait() catch {};
-            gui.serverStop() catch {};
         }
+        gui.serverStop() catch {};
     }
     return 0;
 }
@@ -454,29 +453,6 @@ fn symlinkLibToLib(cwd: std.fs.Dir, target_path: String, symlink_dir: String, dl
 
     try common.symlinkOrCopy(cwd, target_path, symlink_path);
     log.info("Created symlink at {s} to {s}", .{ symlink_path, target_path });
-}
-
-fn dlerror() if (builtin.os.tag == .windows) String else [*:0]const u8 {
-    if (builtin.os.tag != .windows and builtin.link_libc) {
-        return c.dlerror();
-    } else {
-        const err = std.os.windows.kernel32.GetLastError();
-        // 614 is the length of the longest windows error description
-        var buf_wstr: [614:0]u16 = undefined;
-        var buf_utf8: [614:0]u8 = undefined;
-        const len = std.os.windows.kernel32.FormatMessageW(
-            std.os.windows.FORMAT_MESSAGE_FROM_SYSTEM | std.os.windows.FORMAT_MESSAGE_IGNORE_INSERTS,
-            null,
-            err,
-            (std.os.windows.LANG.NEUTRAL << 10) | std.os.windows.SUBLANG.DEFAULT,
-            &buf_wstr,
-            buf_wstr.len,
-            null,
-        );
-        _ = std.unicode.utf16LeToUtf8(&buf_utf8, buf_wstr[0..len]) catch unreachable;
-        log.warn("{s}", .{buf_utf8[0..len]});
-        return @tagName(err);
-    }
 }
 
 fn dlopenAbsolute(p: String) !std.DynLib {
@@ -622,6 +598,7 @@ fn controller(
                 defer m.unlock();
                 if (condition) |con| con.broadcast();
             }
+            gui.serverStop() catch {};
             gui.editorTerminate() catch {};
             return;
         } else if (std.ascii.eqlIgnoreCase(n, "e")) {
@@ -643,7 +620,7 @@ fn findDeshader() !String {
     return while (try search.nextAlloc()) |lib_path| {
         log.debug("Trying {s}", .{lib_path});
         deshader_lib = dlopenAbsolute(lib_path) catch {
-            log.info("Deshader not found at {s}: {s}", .{ lib_path, dlerror() });
+            log.info("Deshader not found at {s}: {?s}", .{ lib_path, common.C.dlerror() });
             common.allocator.free(lib_path);
             continue;
         };

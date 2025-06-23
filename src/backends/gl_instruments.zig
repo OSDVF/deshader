@@ -13,63 +13,68 @@
 // You should have received a copy of the GNU General Public License
 // along with this program. If not, see <https://www.gnu.org/licenses/>.
 
-const std = @import("std");
-const shaders = @import("../services/shaders.zig");
-const instruments = @import("../services/instruments.zig");
-const commands = @import("../commands.zig");
-const decls = @import("../declarations/instrumentation.zig");
-const log = @import("common").log;
-const gl = @import("gl");
-const backend = @import("gl.zig");
+//! Instrument Clients implementation for OpenGL backend
 
-// TODO: maybe make the instruments stateful?
+const std = @import("std");
+
+const backend = @import("gl.zig");
+const decls = @import("../declarations/instrumentation.zig");
+const frontend = @import("../services/shaders.zig");
+const gl = @import("gl");
+const instruments = @import("../services/instruments.zig");
+const log = @import("common").log;
 
 /// Processes the output from the `Step` instrument - the stepping and breakpoints logic.
 pub const Step = struct {
     const id = instruments.Step.id;
 
-    pub fn onBeforeDraw(_: *shaders, instrumentation: decls.Result) anyerror!void {
+    pub fn onBeforeDraw(_: *frontend, instrumentation: decls.Result) anyerror!void {
         // Update uniforms
-        const program = shaders.Shader.Program.fromOpaque(instrumentation.program);
-        const p_state = &program.state.?;
-        if (p_state.uniforms_dirty) if (instruments.Step.controls(&p_state.channels)) |controls| {
-            if (controls.desired_step) |target| {
-                const step_selector_ref = gl.GetUniformLocation(program.ref.cast(gl.uint), instruments.Step.desired_step);
-                if (step_selector_ref >= 0) {
-                    gl.Uniform1ui(step_selector_ref, target);
-                    log.debug("Setting desired step to {d}", .{target});
-                } else {
-                    log.warn("Could not find step selector uniform in program {x}", .{program.ref});
+        const program = frontend.Shader.Program.fromOpaque(instrumentation.program);
+        const p_state = &(program.state orelse return error.NoInstrumentation);
+        if (p_state.uniforms_dirty) for (program.stages.values()) |stage| {
+            if (!stage.selected) continue;
+            const state = stage.state orelse continue;
+            if (instruments.Step.controls(&state.channels)) |controls| {
+                if (controls.desired_step) |desired_step| {
+                    setUniforms(stage, desired_step, controls.desired_bp);
                 }
-
-                const bp_selector = gl.GetUniformLocation(program.ref.cast(gl.uint), instruments.Step.desired_bp);
-                if (bp_selector >= 0) {
-                    gl.Uniform1ui(bp_selector, @intCast(controls.desired_bp));
-                    log.debug("Setting desired breakpoint to {d}", .{controls.desired_bp});
-                } else log.warn("Could not find bp selector uniform in program {x}", .{program.ref});
             }
         };
+        if (instruments.Step.responses(&p_state.channels)) |responses| {
+            responses.reached = null;
+        }
+    }
+
+    pub fn onRestore(_: *frontend, program: *decls.Program) anyerror!void {
+        const p = frontend.Shader.Program.fromOpaque(program);
+        for (p.stages.values()) |stage|
+            if (stage.selected)
+                if (stage.state) |state| if (instruments.Step.controls(&state.channels)) |controls| if (controls.desired_step) |_|
+                    if (instruments.Step.responses(&p.state.?.channels)) |responses| if (responses.reached) |_|
+                        setUniforms(stage, std.math.maxInt(u32), std.math.maxInt(u32));
     }
 
     pub fn onResult(
-        service: *shaders,
+        service: *frontend,
         instrumentation: decls.Result,
         readbacks: *const std.AutoArrayHashMapUnmanaged(decls.ReadbackId, decls.Readback),
         _: *const decls.PlatformParamsGL,
     ) anyerror!void {
-        const program = shaders.Shader.Program.fromOpaque(instrumentation.program);
+        const program = frontend.Shader.Program.fromOpaque(instrumentation.program);
         const p_state = &program.state.?;
 
         // Debug adapter Breakpoint IDs
         var bp_hit_ids = std.AutoArrayHashMapUnmanaged(usize, void){};
         defer bp_hit_ids.deinit(service.allocator);
 
-        var selected_thread_rstep: ?usize = null;
-        var reached_stage: ?shaders.Shader.Stage.Ref = null;
+        var reached_local: ?usize = null;
+        var reached_stage: ?frontend.Shader.Stage.Ref = null;
 
         // Retrieve the hit storage
-        if (readbacks.get(instruments.Step.id)) |readback| // TODO readbacks are null after re-inistrumentation
+        if (readbacks.get(instruments.Step.id)) |readback|
             if (instruments.Step.responses(&p_state.channels)) |responses| {
+                //responses.reached = null;
                 const threads_hits = std.mem.bytesAsSlice(
                     instruments.Step.Responses.ReachedStep,
                     readback.data,
@@ -78,7 +83,7 @@ pub const Step = struct {
                 var min_id: instruments.Step.T = std.math.maxInt(instruments.Step.T);
                 var min_counter: instruments.Step.T = std.math.maxInt(instruments.Step.T);
                 var min_thread: usize = std.math.maxInt(u32);
-                var min_stage: ?shaders.Shader.Stage.Ref = null;
+                var min_stage: ?*frontend.Shader.Stage = null;
                 for (0.., threads_hits) |thread, hit| {
                     if (hit.id > 0) { // 1-based (0 means no hit)
                         const step_counter_i = hit.counter;
@@ -91,62 +96,107 @@ pub const Step = struct {
                         if (offset.part.step_breakpoints.get(local)) |global_bp_id|
                             _ = try bp_hit_ids.getOrPut(service.allocator, global_bp_id);
 
-                        const selected_thread = try offset.part.stage.linearSelectedThread();
+                        const selected_thread = try offset.part.stage.pvotThreadLinear();
 
-                        if (thread == selected_thread) {
+                        if (thread == selected_thread and offset.part.stage.selected) {
                             responses.reached = .{
                                 .id = step_global_i,
                                 .counter = step_counter_i,
                             };
                             log.debug("Selected thread reached step counter {d} ID {d}", .{ step_counter_i, step_global_i });
-                            selected_thread_rstep = local;
+                            reached_local = local;
                             reached_stage = offset.part.stage.ref;
                         }
-                        if (step_global_i <= min_id) {
+                        if (step_counter_i <= min_counter) {
                             min_id = step_global_i;
                             min_counter = step_counter_i;
                             min_thread = thread;
-                            min_stage = offset.part.stage.ref;
+                            min_stage = offset.part.stage;
                         }
                     }
                 }
 
-                if (responses.reached == null and !shaders.single_pause_mode) {
+                if (responses.reached == null) if (min_stage) |s| {
                     // Some step was reached in different than the selected thread
-                    // TODO should not really occur
-                    log.err("Step counter {d} ID {d} was reached in non-selected thread {d}", .{ min_counter, min_id, min_thread });
-                    if (min_id != 0) {
-                        responses.reached = .{ .counter = min_counter, .id = min_id };
-                    }
-                    reached_stage = min_stage;
-                }
+                    // When this occurs, the stop is reported for the thread with the lowest linear ID that has reached a step
+                    // TODO make this comnfigurable
+                    responses.reached = .{ .counter = min_counter, .id = min_id };
+                    reached_stage = s.ref;
+                    log.debug("Reached step {d} ID {d} in stage {}", .{ min_counter, min_id, s.ref });
+                    // TODO is selecting the thread automatically bad?
+                    try s.setPivotLinear(min_thread);
+                };
 
                 if (bp_hit_ids.count() > 0) {
-                    const running = try shaders.Running.Locator.from(service, reached_stage.?);
-                    if (commands.instance) |comm| {
-                        try comm.eventBreak(.stopOnBreakpoint, .{
-                            .ids = bp_hit_ids.keys(),
-                            .thread = running.impl,
-                        }, backend.waiterServe);
-                    }
-                } else if (selected_thread_rstep) |reached_step| { // There was no breakpoint at this step, so the event is "stepping"
-                    const running = try shaders.Running.Locator.from(service, reached_stage.?);
-                    if (commands.instance) |comm| {
-                        try comm.eventBreak(.stop, .{
-                            .step = reached_step,
-                            .thread = running.impl,
-                        }, backend.waiterServe);
-                    }
+                    const running = try frontend.Running.Locator.from(service, reached_stage orelse {
+                        log.err("No stage reached", .{});
+                        return;
+                    });
+                    try backend.eventBreak(.{ .stopOnBreakpoint = .{
+                        .ids = bp_hit_ids.keys(),
+                        .shader = running.impl,
+                    } });
+                } else if (reached_local) |reached_step| { // There was no breakpoint at this step, so the event is "stepping"
+                    const running = try frontend.Running.Locator.from(service, reached_stage.?);
+                    try backend.eventBreak(.{ .stop = .{
+                        .step = reached_step,
+                        .shader = running.impl,
+                    } });
                 }
             };
+    }
+
+    fn setUniforms(stage: *frontend.Shader.Stage, desired_step: u32, desired_bp: u32) void {
+        const program = stage.program.?;
+        const step_selector_ref = gl.GetUniformLocation(program.ref.cast(gl.uint), instruments.Step.desiredStep(stage.stage));
+        if (step_selector_ref >= 0) {
+            gl.Uniform1ui(step_selector_ref, desired_step);
+            log.debug("Setting {} desired step to {d}", .{ stage.ref, desired_step });
+        } else {
+            log.warn("Could not find {} step selector uniform in program {}", .{ stage.ref, program.ref });
+        }
+
+        const bp_selector = gl.GetUniformLocation(program.ref.cast(gl.uint), instruments.Step.desiredBP(stage.stage));
+        if (bp_selector >= 0) {
+            gl.Uniform1ui(bp_selector, desired_bp);
+            log.debug("Setting {} desired breakpoint to {d}", .{ stage.ref, desired_bp });
+        } else log.warn("Could not find {} bp selector uniform in program {}", .{ stage.ref, program.ref });
     }
 };
 
 pub const Variables = struct {};
 
 pub const StackTrace = struct {
-    pub fn onBeforeDraw(service: *shaders, instrumentation: decls.Result) anyerror!void {
-        const program = shaders.Shader.Program.fromOpaque(instrumentation.program);
+    pub fn onResult(
+        _: *frontend,
+        instrumentation: decls.Result,
+        readbacks: *const std.AutoArrayHashMapUnmanaged(decls.ReadbackId, decls.Readback),
+        _: *const decls.PlatformParamsGL,
+    ) anyerror!void {
+        const program = frontend.Shader.Program.fromOpaque(instrumentation.program);
+        if (instruments.Step.responses(&program.state.?.channels)) |responses| {
+            if (responses.reached) |reached| {
+                const local_step = try responses.localStep(reached.id);
+                const stage = local_step.part.stage;
+                if (stage.state) |state| {
+                    if (readbacks.get(instruments.StackTrace.id)) |readback| {
+                        if (instruments.StackTrace.theTrace(&state.channels)) |trace| {
+                            const trace_length = std.mem.bytesAsValue(u32, readback.data[0..4]);
+                            log.debug("Stack trace length {d}", .{trace_length.*});
+                            const trace_data = std.mem.bytesAsSlice(
+                                instruments.Step.T,
+                                readback.data[4 .. 4 + (trace_length.* * @sizeOf(instruments.Step.T))],
+                            );
+                            trace.* = trace_data;
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    pub fn onBeforeDraw(_: *frontend, instrumentation: decls.Result) anyerror!void {
+        const program = frontend.Shader.Program.fromOpaque(instrumentation.program);
         if (program.state.?.uniforms_dirty) {
             // Update uniforms
             var stages = program.stages.iterator();
@@ -154,13 +204,17 @@ pub const StackTrace = struct {
                 const shader_ref = entry.key_ptr.*;
                 const stage = entry.value_ptr.*;
 
-                const thread_selector = try service.allocator.dupeZ(u8, instruments.StackTrace.threadSelector(stage.stage));
-                defer service.allocator.free(thread_selector);
-                const thread_select_ref = gl.GetUniformLocation(stage.program.?.ref.cast(gl.uint), thread_selector.ptr);
+                const thread_select_ref = gl.GetUniformLocation(stage.program.?.ref.cast(gl.uint), instruments.PivotThread.selector(stage.stage).ptr);
                 if (thread_select_ref >= 0) {
-                    const selected_thread = try stage.linearSelectedThread();
-                    gl.Uniform1ui(thread_select_ref, @intCast(selected_thread));
-                    log.debug("Setting selected thread to {d}", .{selected_thread});
+                    const resp = instruments.Step.responses(&program.state.?.channels) orelse continue;
+                    if (stage.selected and (if (try resp.stoppedStage()) |s| s == stage else true)) {
+                        const selected_thread = try stage.pvotThreadLinear();
+                        gl.Uniform1ui(thread_select_ref, @intCast(selected_thread + 1));
+                        log.debug("Setting {} selected thread to {d}", .{ stage.ref, selected_thread });
+                    } else {
+                        gl.Uniform1ui(thread_select_ref, 0);
+                        log.debug("{} is deselected or not stopped", .{stage.ref});
+                    }
                 } else {
                     log.warn("Could not find thread selector uniform in stage {x}", .{shader_ref});
                 }

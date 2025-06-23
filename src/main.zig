@@ -25,7 +25,7 @@ const log = common.log;
 const commands = @import("commands.zig");
 const debug = @import("services/debug.zig");
 const backends = @import("backends.zig");
-const shaders = @import("services/shaders.zig");
+const frontend = @import("services/shaders.zig");
 const declarations = @import("declarations.zig");
 
 const loaders = @import("backends/loaders.zig");
@@ -83,8 +83,8 @@ fn addSourceBreakpoint(
     hit_condition: ?[*:0]const u8,
     log_message: ?[*:0]const u8,
 ) !BreakpointResult {
-    const result = try shaders.fromOpaque(service).addBreakpoint(
-        shaders.ResourceLocator.fromSourceRef(@enumFromInt(ref), part),
+    const result = try frontend.fromOpaque(service).addBreakpoint(
+        frontend.ResourceLocator.fromSourceRef(@enumFromInt(ref), part),
         debug.SourceBreakpoint{
             .line = line,
             .column = if (column != 0) column else null,
@@ -110,7 +110,7 @@ fn addSourceBreakpoint(
 }
 
 pub export fn deshaderClearSourceBreakpoints(service: *Service, ref: u64, part: usize) callconv(.c) void {
-    shaders.fromOpaque(service).clearBreakpoints(shaders.ResourceLocator.fromSourceRef(@enumFromInt(ref), part)) catch |err| {
+    frontend.fromOpaque(service).clearBreakpoints(frontend.ResourceLocator.fromSourceRef(@enumFromInt(ref), part)) catch |err| {
         log.err(err_format, .{ @src().fn_name, err });
         if (@errorReturnTrace()) |trace|
             std.debug.dumpStackTrace(trace.*);
@@ -118,7 +118,7 @@ pub export fn deshaderClearSourceBreakpoints(service: *Service, ref: u64, part: 
 }
 
 pub export fn deshaderClearStageBreakpoints(service: *Service, ref: u64) callconv(.c) void {
-    shaders.fromOpaque(service).clearStageBreakpoints(shaders.ResourceLocator.fromSourceRef(@enumFromInt(ref), 0)) catch |err| {
+    frontend.fromOpaque(service).clearStageBreakpoints(frontend.ResourceLocator.fromSourceRef(@enumFromInt(ref), 0)) catch |err| {
         log.err(err_format, .{ @src().fn_name, err });
         if (@errorReturnTrace()) |trace|
             std.debug.dumpStackTrace(trace.*);
@@ -208,7 +208,7 @@ pub export fn deshaderListSourcesUntagged(
 }
 
 pub export fn deshaderRemoveBreakpoint(service: *Service, ref: u64, part: usize, id: usize) callconv(.c) void {
-    shaders.fromOpaque(service).removeBreakpoint(shaders.ResourceLocator.fromSourceRef(@enumFromInt(ref), part), id) catch |err| {
+    frontend.fromOpaque(service).removeBreakpoint(frontend.ResourceLocator.fromSourceRef(@enumFromInt(ref), part), id) catch |err| {
         log.err(err_format, .{ @src().fn_name, err });
         if (@errorReturnTrace()) |trace|
             std.debug.dumpStackTrace(trace.*);
@@ -259,7 +259,7 @@ pub export fn deshaderTag(ref: u64, part_index: usize, path: [*:0]const u8, if_e
 /// Set a physical folder as a workspace for shader sources
 pub export fn deshaderPhysicalWorkspace(virt: [*:0]const u8, physical: [*:0]const u8) callconv(.c) usize {
     _ = _try: {
-        backends.gl.current.mapPhysicalToVirtual(std.mem.span(physical), shaders.ResourceLocator.parse(std.mem.span(virt)) catch |err|
+        backends.gl.current.mapPhysicalToVirtual(std.mem.span(physical), frontend.ResourceLocator.parse(std.mem.span(virt)) catch |err|
             break :_try err) catch |err| break :_try err;
     } catch |err| {
         log.err(err_format, .{ @src().fn_name, err });
@@ -306,6 +306,19 @@ pub export fn deshaderTaggedSources(payload: StagePayload, if_exists: ExistsBeha
         }
     }
     return 0;
+}
+
+/// Set multithreaded debugging mode.
+/// - In `single` mode, only the selected shader thread will report debugging data.
+/// - In `all` mode, all shader threads will report debugging data simultaneously and the selected pivot thread is only a flag for which thread should
+///   be tracked in the UI.
+pub export fn deshaderThreadMode(single: bool) callconv(.c) void {
+    if (single != frontend.single_thread_mode) {
+        frontend.single_thread_mode = single;
+        for (frontend.allServices()) |s| {
+            s.invalidate();
+        }
+    }
 }
 
 /// Writes a pointer to deshader version string to `output`. The string is null-terminated.
@@ -387,7 +400,7 @@ fn runOnLoad() !void {
     } else {
         return;
     }
-    try shaders.initStatic(common.allocator);
+    try frontend.initStatic(common.allocator);
 
     var configs = std.ArrayListUnmanaged(commands.MutliListener.Config){};
     defer configs.deinit(common.allocator);
@@ -426,7 +439,7 @@ fn finalize() callconv(.c) void {
         @call(.never_inline, std.mem.Allocator.destroy, .{ common.allocator, i });
     }
     if (!loaders.ignored) {
-        @call(.never_inline, shaders.deinitStatic, .{});
+        @call(.never_inline, frontend.deinitStatic, .{});
     }
 }
 

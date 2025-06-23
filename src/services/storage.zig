@@ -1065,18 +1065,24 @@ pub const Stat = struct {
     }
 };
 
-pub const Permission = enum(u8) {
+pub const Permissions = enum(u8) {
     ReadWrite = 0,
     ReadOnly = 1,
+
+    pub fn jsonStringify(self: @This(), jw: anytype) !void {
+        // write as number
+        try jw.write(@intFromEnum(self));
+    }
 };
 
+/// VSCode Filesystem Provider compatible payload
 pub const StatPayload = struct {
     type: usize,
     accessed: i64,
     created: i64,
     modified: i64,
     size: usize,
-    permission: Permission = .ReadWrite,
+    permissions: Permissions = .ReadWrite,
 
     stat: StatMixin(@This()) = .{},
 
@@ -1086,7 +1092,7 @@ pub const StatPayload = struct {
         .created = 0,
         .modified = 0,
         .size = 0,
-        .permission = .ReadOnly,
+        .permissions = .ReadOnly,
     };
 
     pub fn fromPhysical(physical: anytype, file_type: FileType) @This() {
@@ -1094,7 +1100,7 @@ pub const StatPayload = struct {
             .accessed = @intCast(@divTrunc(physical.atime, 1000)),
             .modified = @intCast(@divTrunc(physical.mtime, 1000)),
             .created = @intCast(@divTrunc(physical.ctime, 1000)),
-            .permission = if ((physical.mode & 0o222) == 0) Permission.ReadOnly else Permission.ReadWrite,
+            .permissions = if ((physical.mode & 0o222) == 0) Permissions.ReadOnly else Permissions.ReadWrite,
             .type = @intFromEnum(file_type),
             .size = @intCast(physical.size),
         };

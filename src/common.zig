@@ -22,6 +22,8 @@ pub const env = @import("common/env.zig");
 pub const process = @import("common/process.zig");
 pub const Bus = @import("common/event.zig").Bus;
 pub const Waiter = @import("common/waiter.zig").Waiter;
+pub const C = @import("common/c.zig").c;
+pub const types = @import("common/types.zig");
 
 const c = @cImport({
     if (builtin.os.tag == .windows) {

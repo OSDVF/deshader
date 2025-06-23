@@ -1,6 +1,7 @@
 .{
     .name = .deshader,
     .fingerprint = 0xa63c2de18a00ad91,
+    .minimum_zig_version = "0.14.1",
     .version = "0.0.1",
     .paths = .{
         "src",
@@ -12,8 +13,8 @@
     },
     .dependencies = .{
         .glslang = .{
-            .url = "git+https://github.com/Games-by-Mason/glslang-zig.git#4d2877072dc0ebb97698e6620a59e55ef3f367ce",
-            .hash = "glslang-1.4.309-eMn68Pu-CQBK98WlBPbet0hMUVM2hNWdVP4mKn1hNsD-",
+            .url = "git+https://github.com/OSDVF/glslang-zig.git#436215afc6b2d422bc302f65be2bae2a97b18693",
+            .hash = "glslang-1.4.309-eMn68IG_CQCgPIqgyI7iUaOu0YAHv-NbMMYUr513seFM",
         },
         .httpz = .{
             .url = "git+https://github.com/karlseguin/http.zig#bf66b28690967fec187bc3074ebdd2cf748e172e",

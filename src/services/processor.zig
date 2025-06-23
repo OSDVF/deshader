@@ -19,17 +19,19 @@
 //! - Shader Processor (this file)
 //! - Runtime Frontend (`shaders`)
 //! - Runtime Backend ([`backend/gl.zig`](../backends/gl.zig))
+//! ## Processor
+//! Provides `instruments` a mechanism for definition of `Inserts`, `OutputStorage`s, control and response variables.
 
 const std = @import("std");
 const builtin = @import("builtin");
 const analyzer = @import("glsl_analyzer");
-const log = @import("common").log;
+const common = @import("common");
+const log = common.log;
 const decls = @import("../declarations.zig");
 const shaders = @import("shaders.zig");
 const sema = @import("sema.zig");
 
 const String = []const u8;
-const CString = [*:0]const u8;
 const ZString = [:0]const u8;
 // TODO this sould be a hashmap keyed by NodeIds
 const CompoundResult = sema.Symbol.Content;
@@ -142,19 +144,9 @@ pub const Parsed = struct {
     }
 };
 
-pub const Result = struct {
-    /// The new source code with the inserted instrumentation or null if no changes were made by the instrumentation
-    source: ?CString,
-    length: usize,
-    spirv: ?String,
+pub const Result = struct {};
 
-    pub fn deinit(self: *@This(), allocator: std.mem.Allocator) void {
-        if (self.source) |s| {
-            allocator.free(s[0 .. self.length - 1 :0]);
-        }
-    }
-};
-
+// TODO remove this and use InstrumentProcessor from decls instead
 /// Payload of function prototypes for manipulating the shader code
 pub const Instrument = struct {
     pub const ID = u64;
@@ -257,9 +249,25 @@ pub const StageChannels = struct {
         return if (self.responses.get(id)) |p| @alignCast(@ptrCast(p)) else null;
     }
 
-    pub fn renew(self: *@This()) void {
+    pub fn renew(self: *@This(), allocator: std.mem.Allocator) void {
+        for (self.out.values()) |v| {
+            allocator.destroy(v);
+        }
         self.out.clearRetainingCapacity();
         self.diagnostics.clearRetainingCapacity();
+    }
+};
+
+pub const StageOrder = struct {
+    index: usize,
+    total: usize,
+
+    pub fn first(self: @This()) bool {
+        return self.index == 0;
+    }
+
+    pub fn last(self: @This()) bool {
+        return self.index == self.total - 1;
     }
 };
 
@@ -319,9 +327,12 @@ pub const Config = struct {
     instruments_scoped: std.EnumMap(analyzer.parse.Tag, std.ArrayListUnmanaged(Instrument)),
     max_buffers: usize,
     max_interface: usize,
-    shader_stage: decls.shaders.StageType,
+    stage_type: decls.shaders.StageType,
+    /// TODO currently unused logic
+    selected: bool,
     single_thread_mode: bool,
     stage: *StageChannels,
+    stage_order: StageOrder,
     /// Program-wide
     uniform_locations: *std.ArrayListUnmanaged(String), //will be filled by the instrumentation routine
     /// Program-wide
@@ -329,7 +340,7 @@ pub const Config = struct {
     /// Program-wide
     used_buffers: *std.ArrayListUnmanaged(usize),
     /// Stage-specific
-    used_interface: *std.ArrayListUnmanaged(usize),
+    used_interface: *std.ArrayListUnmanaged(usize), //TODO should be populated based on GLSL reflection
 };
 
 config: Config,
@@ -346,9 +357,15 @@ threads: []usize = undefined,
 after_directives: usize = 0,
 // SAFETY: assigned in setup()
 arena: std.heap.ArenaAllocator = undefined,
+/// Node IDs of function declarations mapped by the function names. It will contain only declarations that have full body
+functions: std.StringHashMapUnmanaged(NodeId) = .empty,
+/// Position of the last output interface declaration in source code
 last_interface_decl: usize = 0,
 last_interface_node: NodeId = 0,
+/// layout(location = X) out ...
 last_interface_location: usize = 0,
+/// Position of the last uniform declaration in source code
+last_uniform_decl: usize = 0,
 uses_dual_source_blend: bool = false,
 vulkan: bool = false,
 // SAFETY: assigned in setup()
@@ -370,9 +387,9 @@ pub const templates = struct {
     /// Used to filter out the variables that are added by deshader when querying program outputs
     pub const prefix = "deshader_";
     pub const cursor = "cursor";
-    const temp = prefix ++ "temp";
+    pub const temp = prefix ++ "temp";
     pub const local_thread_counts = prefix ++ "threads";
-    /// Provided as a identifier of the current thread in linear one-dimensional space
+    /// Provided as a identifier of the constant that holds the current thread number in linear one-dimensional space
     pub const linear_thread_id = prefix ++ "linear_id";
     pub const wg_size = Processor.templates.prefix ++ "workgroup_size";
 };
@@ -390,6 +407,19 @@ fn findDirectParent(tag: analyzer.parse.Tag, tree: analyzer.parse.Tree, node: No
     const parent = tree.parent(node) orelse return null;
     if (tree.tag(parent) == tag) {
         return extractor.extract(tree, parent);
+    }
+    return null;
+}
+
+/// Traverse the tree up and find a node with a specific tag
+pub fn findIndirectParent(tree: analyzer.parse.Tree, node: Processor.NodeId, needle: std.EnumSet(analyzer.parse.Tag)) ?Processor.NodeId {
+    var current = node;
+    var t = tree.tag(current);
+    while (t != .file) : ({
+        if (tree.parent(current)) |p| current = p else return null;
+        t = tree.tag(current);
+    }) {
+        if (needle.contains(t)) return current;
     }
     return null;
 }
@@ -433,7 +463,9 @@ pub fn setup(self: *@This()) !void {
         }
     }
     self.after_directives = self.parsed.last_directive_end + 1; // assume there is a line break (it really should because it is a directive)
+    // initialize the "last X" to the location after directives (or they would be 0)
     self.last_interface_decl = self.after_directives;
+    self.last_uniform_decl = self.after_directives;
 
     if (self.config.groups_count) |group_count| {
         std.debug.assert(group_count.len == self.config.group_dim.len);
@@ -452,12 +484,13 @@ pub fn setup(self: *@This()) !void {
 
     try self.declareThreadId();
 
-    // Run the setup phase of the instruments
-    try self.runAllInstrumentsPhase(tree.root, "setup", .{self});
-
     // Pre-pass to collect all the functions and resolve some shader characteristics
     // Iterate through top-level declarations
     // Traverse the tree top-down
+
+    // main function body
+    var main_node: NodeId = 0;
+
     if (tree.nodes.len > 1) { // not only the `file` node
         const children = tree.children(tree.root);
         for (children.start..children.end) |n| {
@@ -508,6 +541,12 @@ pub fn setup(self: *@This()) !void {
                 .function_declaration => {
                     const decl = analyzer.syntax.FunctionDeclaration.tryExtract(tree, node) orelse return Error.InvalidTree;
                     const name = decl.get(.identifier, tree).?.text(source, tree);
+                    const block = decl.get(.block, tree);
+
+                    if (block) |_| {
+                        try self.functions.put(self.config.allocator, name, node);
+                    }
+
                     const p = decl.get(.parameters, tree);
                     const parameter_types_list =
                         if (p) |parameters| try self.extractParameters(parameters) else &.{};
@@ -522,26 +561,27 @@ pub fn setup(self: *@This()) !void {
                             sema.Symbol.Content{ .type = .{ .basic = sema.types.float } },
                     });
 
-                    if (std.mem.eql(u8, name, "main")) {
-                        const block = decl.get(.block, tree).?;
-
-                        // Run the constructors phase of the instruments
-                        try self.runAllInstrumentsPhase(node, "constructors", .{ self, block.node });
-                    }
+                    if (std.mem.eql(u8, name, "main")) if (block) |b| {
+                        main_node = b.node; // save the main function body node for the "constructors" phase
+                    };
                 },
                 .declaration => {
-                    log.debug("Top level declaration: {s}", .{tree.nodeSpan(node).text(source)});
                     if (analyzer.syntax.ExternalDeclaration.tryExtract(tree, node)) |decl| {
+                        const span = tree.nodeSpan(node);
+                        if (span.start >= span.end) continue;
+
+                        log.debug("Top level declaration: {s}", .{span.text(source)});
                         var location: ?usize = null;
                         if (switch (decl) {
                             .variable => |v| v.get(.qualifiers, tree),
+                            .block => |b| b.get(.qualifiers, tree),
                             else => null,
                         }) |qualifiers| {
                             var it = qualifiers.iterator(); // keyword_in, keyword_out, layout_qualifier
                             while (it.next(tree)) |qualifier| {
                                 switch (qualifier) {
                                     .layout => |layout| {
-                                        if (self.config.shader_stage.isFragment()) { // search for index = x => dual source blending is enabled
+                                        if (self.config.stage_type.isFragment()) { // search for index = x => dual source blending is enabled
                                             const l_qualifiers = layout.get(.layout_qualifiers, tree) orelse continue;
                                             var q_it = l_qualifiers.iterator();
                                             while (q_it.next(tree)) |q| {
@@ -591,9 +631,14 @@ pub fn setup(self: *@This()) !void {
                                     },
                                     .storage => |storage_q| {
                                         switch (storage_q) {
-                                            .out => |_| {
-                                                self.last_interface_node = @intCast(node);
-                                                self.last_interface_decl = tree.nodeSpanExtreme(self.last_interface_node, .end);
+                                            .in, .out => {
+                                                if (span.end >= self.last_interface_decl) {
+                                                    self.last_interface_node = @intCast(node);
+                                                    self.last_interface_decl = span.end;
+                                                }
+                                            },
+                                            .uniform => {
+                                                self.last_uniform_decl = @max(self.last_uniform_decl, span.end);
                                             },
                                             else => {},
                                         }
@@ -613,8 +658,16 @@ pub fn setup(self: *@This()) !void {
         }
     }
 
+    if (main_node == 0) return Error.InvalidTree;
+
+    // Run the setup phase of the instruments
+    try self.runAllInstrumentsPhase(tree.root, "setup", .{self});
+
+    // Run the constructors phase of the instruments
+    try self.runAllInstrumentsPhase(main_node, "constructors", .{ self, main_node });
+
     if (self.config.support.buffers and (self.parsed.version >= 310 or self.config.force_support)) {
-        try self.insertStart(" #extension GL_ARB_shader_storage_buffer_object : require\n", self.after_directives);
+        try self.insertHead(" #extension GL_ARB_shader_storage_buffer_object : require\n", self.after_directives);
         // To support SSBOs as instrumentation output channels
     }
 
@@ -654,9 +707,9 @@ fn runAllInstrumentsPhase(self: *@This(), node: NodeId, comptime func: String, a
 /// TODO add special deshader variables to documentation
 pub fn declareThreadId(self: *@This()) !void {
     // Initialize the global thread id
-    switch (self.config.shader_stage) {
+    switch (self.config.stage_type) {
         .gl_fragment, .vk_fragment => {
-            try self.insertStart(
+            try self.insertHead(
                 try self.print(
                     "const uvec2 " ++ templates.local_thread_counts ++ "= uvec2({d}, {d});\n" ++
                         "uint " ++ templates.linear_thread_id ++ " = uint(gl_FragCoord.y) * " ++ templates.local_thread_counts ++
@@ -666,15 +719,27 @@ pub fn declareThreadId(self: *@This()) !void {
                 self.after_directives,
             );
         },
+        .gl_vertex => {
+            try self.insertHead(
+                "uint " ++ templates.linear_thread_id ++ " = gl_VertexID;\n",
+                self.after_directives,
+            );
+        },
+        .vk_vertex => {
+            try self.insertHead(
+                "uint " ++ templates.linear_thread_id ++ " = gl_VertexIndex;\n",
+                self.after_directives,
+            );
+        },
         .gl_geometry => {
-            try self.insertStart(try self.print(
+            try self.insertHead(try self.print(
                 "const uint " ++ templates.local_thread_counts ++ "= {d};\n" ++
                     "uint " ++ templates.linear_thread_id ++ "= gl_PrimitiveIDIn * " ++ templates.local_thread_counts ++ " + gl_InvocationID;\n",
                 .{self.threads[0]},
             ), self.after_directives);
         },
         .gl_tess_evaluation => {
-            try self.insertStart(try self.print(
+            try self.insertHead(try self.print(
                 "ivec2 " ++ templates.local_thread_counts ++ "= ivec2(gl_TessCoord.xy * float({d}-1) + 0.5);\n" ++
                     "uint " ++ templates.linear_thread_id ++ " =" ++ templates.local_thread_counts ++ ".y * {d} + " ++
                     templates.local_thread_counts ++ ".x;\n",
@@ -682,14 +747,14 @@ pub fn declareThreadId(self: *@This()) !void {
             ), self.after_directives);
         },
         .gl_mesh, .gl_task, .gl_compute => {
-            try self.insertStart(
+            try self.insertHead(
                 try self.print("uint " ++ templates.linear_thread_id ++
                     "= gl_GlobalInvocationID.z * gl_NumWorkGroups.x * gl_NumWorkGroups.y * " ++ templates.wg_size ++
                     " + gl_GlobalInvocationID.y * gl_NumWorkGroups.x * " ++ templates.wg_size ++ " + gl_GlobalInvocationID.x);\n", .{}),
                 self.after_directives,
             );
             if (self.parsed.version < 430) {
-                try self.insertStart(
+                try self.insertHead(
                     try self.print(
                         "const uvec3 " ++ templates.wg_size ++ "= uvec3({d},{d},{d});\n",
                         .{ self.config.group_dim[0], self.config.group_dim[1], self.config.group_dim[2] },
@@ -697,7 +762,7 @@ pub fn declareThreadId(self: *@This()) !void {
                     self.after_directives,
                 );
             } else {
-                try self.insertStart(
+                try self.insertHead(
                     "uvec3 " ++ templates.wg_size ++ "= gl_WorkGroupSize;\n",
                     self.after_directives,
                 );
@@ -711,6 +776,7 @@ const StoragePreference = enum { Buffer, Interface, PreferBuffer, PreferInterfac
 
 /// Creates a storage slot description for the stage's output interface (XFB / FB) (or program-wide for buffers), and also adds it to result channel
 /// collection. If the result channel is a buffer and the program already has a buffer with the same `id`, the existing buffer will be **reused**.
+/// If the shader is not the last stage in the program, the output from the interface should be also propagated to the subsequent stages.
 ///
 /// The caller must keep in mind that this function doesn't "just" create some output storage, but that the storage can be program- or stage- wide and
 /// could end up being shared with other stages. (So some branching on these circumstances may be necessary - for example creating another storage
@@ -777,7 +843,7 @@ fn varImpl(
         const global = try ps.getOrPut(self.config.allocator, id);
         if (!global.found_existing) {
             const local = try source.getOrPut(self.config.allocator, id);
-            local.value_ptr.* = try self.config.allocator.create(T);
+            local.value_ptr.* = @ptrCast(try self.config.allocator.create(T));
             global.value_ptr.* = local.value_ptr.*;
             if (default) |d| {
                 @as(*T, @alignCast(@ptrCast(local.value_ptr.*))).* = d;
@@ -790,7 +856,7 @@ fn varImpl(
     } else {
         const local = try source.getOrPut(self.config.allocator, id);
         if (!local.found_existing) {
-            local.value_ptr.* = try self.config.allocator.create(T);
+            local.value_ptr.* = @ptrCast(try self.config.allocator.create(T));
             if (default) |d| {
                 @as(*T, @alignCast(@ptrCast(local.value_ptr.*))).* = d;
             }
@@ -988,20 +1054,32 @@ pub fn extractFunction(tree: analyzer.parse.Tree, node: Processor.NodeId, source
     };
 }
 
-/// Process and resolve inner expressions of the given node and apply the instrumentation `Inserts` immediately.
+/// Process and resolve inner expressions of the given node and apply the instrumentation `Inserts` immediately inside a set-off expression or
+/// a temp function. // TODO temp functions
 fn processExpression(
     self: *@This(),
     node: NodeId,
     context: *TraverseContext,
     do_instruments: bool,
     only_children: bool,
-) FnErrorSet(@TypeOf(processNode))!?CompoundResult {
+    comptime make_function: bool,
+    to_replace: ?[]analyzer.parse.Span,
+) common.types.FnErrorSet(@TypeOf(processNode))!?CompoundResult {
+    _ = make_function; //TODO
     const tree = self.parsed.tree;
     const previous = context.statement;
-    if (context.statement != null) // Expression nodes must be in a statement context
+    if (context.statement == null) // Expression nodes must be in a statement context
     {
-        log.warn("Expression node {d} is not in a statement context", .{node});
-        context.statement = tree.nodeSpan(tree.parent(node) orelse node);
+        // find parent statement or declaration
+        const parent = Processor.findIndirectParent(tree, node, std.EnumSet(analyzer.parse.Tag).initMany(&.{ .statement, .declaration })) orelse
+            blk: {
+                log.warn("{s} node {d} is not in a statement context", .{ @tagName(tree.tag(node)), node });
+                break :blk tree.parent(node) orelse return null;
+            };
+
+        context.statement = tree.nodeSpan(parent);
+
+        // TODO handle loop headers and condition lists
     }
     defer context.statement = previous;
 
@@ -1011,10 +1089,10 @@ fn processExpression(
     const wrapped_span = tree.nodeSpan(node);
     const wrapped_orig_str = wrapped_span.text(self.config.source);
     const wrapped_result = if (only_children)
-        try self.processAllChildren(node, context, do_instruments)
+        try self.processAllChildren(node, &wrapped_ctx, do_instruments)
     else
-        try self.processNode(node, context, do_instruments);
-    var applied = try wrapped_ctx.inserts.applyToOffseted(self.config.source, tree.nodeSpan(node).start, self.config.allocator);
+        try self.processNode(node, &wrapped_ctx, do_instruments);
+    var applied = try wrapped_ctx.inserts.applyToOffseted(self.config.source, wrapped_span.start, self.config.allocator);
     const wrapped_str = if (applied) |*s|
         try s.toOwnedSlice(self.config.allocator)
     else
@@ -1024,31 +1102,33 @@ fn processExpression(
 
     var result_var: ?u64 = null;
 
-    if (wrapped_ctx.instrumented) if (context.statement) |ss| {
-        const temp_rand = self.rand.next();
-        const parent_span = tree.nodeSpan(tree.parent(node).?);
-        // insert the wrapped code before the original statement. Assign its result into a temporary var
-        try self.insertEnd(
-            if (wrapped_result) |w_t|
-                try self.print(
-                    "{} {s}{x:8}={s};\n",
-                    .{ w_t.type, templates.temp, temp_rand, wrapped_str },
-                )
-            else
-                try self.print("{s};\n", .{wrapped_str}),
-            ss.start,
-            0,
-        );
+    if (context.instrumented and applied != null) // TODO resolve operator precedence
+        if (context.statement) |ss| {
+            const temp_rand = self.rand.next();
+            // insert the wrapped code before the original statement. Assign its result into a temporary var
+            try self.insertTail(
+                if (wrapped_result) |w_t|
+                    try self.print(
+                        "{} {s}{x:8}={s};\n",
+                        .{ w_t.type, templates.temp, temp_rand, wrapped_str },
+                    )
+                else
+                    try self.print("{s};\n", .{wrapped_str}),
+                ss.start,
+                0,
+            );
 
-        // replace the expression with the temp result variable
-        try self.insertEnd(
-            try self.print("{s}{x:8}", .{ templates.temp, temp_rand }),
-            parent_span.start,
-            parent_span.length(),
-        );
+            for (to_replace orelse &.{tree.nodeSpan(tree.parent(node).?)}) |branch| {
+                // replace the expression with the temp result variable
+                try self.insertTail(
+                    try self.print("{s}{x:8}", .{ templates.temp, temp_rand }),
+                    branch.start,
+                    branch.length(),
+                );
+            }
 
-        result_var = temp_rand;
-    } else try self.addDiagnostic(Error.InvalidTree, @src(), tree.nodeSpan(node), @errorReturnTrace());
+            result_var = temp_rand;
+        } else try self.addDiagnostic(Error.InvalidTree, @src(), wrapped_span, @errorReturnTrace());
 
     return wrapped_result;
 }
@@ -1059,7 +1139,7 @@ fn processAllChildren(
     node: NodeId,
     context: *TraverseContext,
     do_instruments: bool,
-) FnErrorSet(@TypeOf(processNode))!?CompoundResult {
+) common.types.FnErrorSet(@TypeOf(processNode))!?CompoundResult {
     std.debug.assert(self.parsed.tree.tag(node).isSyntax());
     const children = self.parsed.tree.children(node);
     var result: ?CompoundResult = null;
@@ -1173,11 +1253,37 @@ const WhileLoop = analyzer.syntax.Extractor(.statement, struct {
 ///
 /// Not running instrumentation can be useful if the node's type lies outside of the node itself (e.g. function return type).
 /// The instruments can be then run separately by calling `processInstruments`.
-fn processNode(self: *@This(), node: NodeId, context: *TraverseContext, do_instruments: bool) FnErrorSet(@TypeOf(resolveNode))!?CompoundResult {
+fn processNode(
+    self: *@This(),
+    node: NodeId,
+    context: *TraverseContext,
+    do_instruments: bool,
+) common.types.FnErrorSet(@TypeOf(resolveNode))!?CompoundResult {
     const result = try self.resolveNode(node, context, do_instruments);
     if (do_instruments)
         try self.processInstruments(node, result, context);
     return result;
+}
+
+/// Fills the `context`'s scope with this variable and if it is constant, also assignes the value to `symbol`
+fn processVariable(
+    self: *@This(),
+    variable: analyzer.syntax.VariableDeclaration,
+    symbol: *sema.Symbol.Content,
+    context: *TraverseContext,
+    do_instruments: bool,
+) common.types.FnErrorSet(@TypeOf(resolveNode))!void {
+    const var_node = variable.node;
+    const var_node_text = self.parsed.tree.nodeSpan(var_node).text(self.config.source);
+    if (try self.resolveNode(var_node, context, false)) |var_result| {
+        if (var_result.constant) |cons| {
+            symbol.constant = cons;
+        }
+    }
+
+    try context.scope.fillVariable(self.config.allocator, var_node_text, symbol.*);
+    if (do_instruments)
+        try self.processInstruments(var_node, symbol.*, context);
 }
 
 /// Resolves the type of the given node and optionally runs instrumentation *only on *children** nodes.
@@ -1222,7 +1328,8 @@ fn resolveNode(self: *@This(), node: NodeId, context: *TraverseContext, do_instr
                     var nested = try context.nested(self.config.allocator);
 
                     const cond: analyzer.syntax.ConditionList = self.extract(for_loop, .condition_list) orelse return Error.InvalidTree;
-                    _ = try self.processNode(cond.node, &nested, do_instruments);
+                    _ = try self.processExpression(cond.node, &nested, do_instruments, true, true, null);
+                    // TODO how to place guards into more branches simultaneously?
 
                     //TODO support breaking execution inside the loop header
                     break :blk if (self.extractNode(for_loop, .block)) |block| .{ .block = block, .nested = nested } else {
@@ -1233,7 +1340,7 @@ fn resolveNode(self: *@This(), node: NodeId, context: *TraverseContext, do_instr
 
                 if (WhileLoop.tryExtract(tree, node)) |while_loop| if (self.extractNode(while_loop, .keyword_while)) |while_kw| {
                     _ = try self.processNode(while_kw, context, do_instruments);
-                    _ = try self.processNode(try self.extractNodeForce(while_loop, .condition_list), context, do_instruments);
+                    _ = try self.processExpression(try self.extractNodeForce(while_loop, .condition_list), context, do_instruments, true, true, null);
 
                     break :blk if (self.extractNode(while_loop, .block)) |block| .{ .block = block } else null;
                 };
@@ -1241,7 +1348,7 @@ fn resolveNode(self: *@This(), node: NodeId, context: *TraverseContext, do_instr
                 if (DoLoop.tryExtract(tree, node)) |do_loop| if (self.extractNode(do_loop, .keyword_do)) |do_kw| {
                     _ = try self.processNode(do_kw, context, do_instruments);
                     _ = try self.processNode(try self.extractNodeForce(do_loop, .keyword_while), context, do_instruments);
-                    _ = try self.processNode(try self.extractNodeForce(do_loop, .condition_list), context, do_instruments);
+                    _ = try self.processExpression(try self.extractNodeForce(do_loop, .condition_list), context, do_instruments, true, true, null);
 
                     break :blk if (self.extractNode(do_loop, .block)) |block| .{ .block = block } else null;
                 };
@@ -1252,8 +1359,8 @@ fn resolveNode(self: *@This(), node: NodeId, context: *TraverseContext, do_instr
             const result = if (loop_block) |*b| blk: {
                 const s = tree.nodeSpan(b.block);
                 // wrap in parenthesis
-                try self.insertStart("{", s.start);
-                try self.insertEnd("}", s.end, 0);
+                try self.insertHead("{", s.start);
+                try self.insertTail("}", s.end, 0);
                 context.statement = s;
                 defer if (b.nested) |*n| n.nestedDeinit(self.config.allocator, context);
 
@@ -1296,7 +1403,8 @@ fn resolveNode(self: *@This(), node: NodeId, context: *TraverseContext, do_instr
             } };
         },
         // expression itself is not a tree node, so we must enumerate all the nodes that shoud be processed as "expressions"
-        .argument, .expression_sequence, .initializer => try self.processExpression(node, context, do_instruments, true),
+        .argument, .expression_sequence, .condition_list, .initializer => //
+        try self.processExpression(node, context, do_instruments, true, false, null),
 
         .prefix => { // TODO propagate constants even if statically imperatively assigned in different statements
             const prefix = analyzer.syntax.PrefixExpression.tryExtract(tree, node) orelse return Error.InvalidTree;
@@ -1357,6 +1465,29 @@ fn resolveNode(self: *@This(), node: NodeId, context: *TraverseContext, do_instr
             // so fall back to uint
             return sema.Symbol.Content{ .type = .{ .basic = sema.types.uint } };
         },
+        .if_branch, .else_branch => {
+            // if(a(ahoj) == 1) {
+            //
+            // } else if(a(ahoj) == 2) {
+            //  // we must wrap the elseif
+            // }
+
+            const children = tree.children(node);
+            for (children.start..children.end) |child| {
+                switch (tree.tag(child)) {
+                    .statement, .declaration => {
+                        const block_span = tree.nodeSpan(@intCast(child));
+                        if (block_span.start >= block_span.end) continue;
+                        try self.insertHead("{", block_span.start);
+                        try self.insertTail("}", block_span.end, 0);
+                    },
+                    else => {},
+                }
+            }
+
+            _ = try self.processAllChildren(node, context, do_instruments);
+            return null;
+        },
         .block => { // every code block (including function body) is a scope different than its parent (parameters are also different scope)
             var nested = try context.nested(self.config.allocator);
             defer nested.nestedDeinit(self.config.allocator, context);
@@ -1372,27 +1503,22 @@ fn resolveNode(self: *@This(), node: NodeId, context: *TraverseContext, do_instr
             _ = try self.processAllChildren(node, &fn_context, do_instruments);
             return null;
         },
-        .parameter => {
-            if (analyzer.syntax.Parameter.tryExtract(tree, node)) |par| {
+        .parameter => { // Parameter is processed similar to .declaration
+            if (analyzer.syntax.Parameter.tryExtract(tree, node)) |parameter| {
                 // Qualifier
-                if (self.extractNode(par, .qualifiers)) |q| _ = try self.processNode(q, context, do_instruments);
+                if (self.extractNode(parameter, .qualifiers)) |q| _ = try self.processNode(q, context, do_instruments);
                 // Type specifier
-                const t = try self.processNode(try self.extractNodeForce(par, .specifier), context, do_instruments) orelse //return Error.Resolution;
+                var t = try self.processNode(try self.extractNodeForce(parameter, .specifier), context, do_instruments) orelse
+                    //return Error.Resolution;
                     sema.Symbol.Content{ .type = .{ .basic = sema.types.float } };
 
                 // Variable name
-                if (self.extractNode(par, .variable)) |var_node| {
-                    const var_node_text = tree.nodeSpan(var_node).text(source);
-                    _ = try self.resolveNode(var_node, context, false);
-                    try context.scope.fillVariable(self.config.allocator, var_node_text, t);
-                    if (do_instruments)
-                        try self.processInstruments(var_node, t, context);
+                if (parameter.get(.variable, tree)) |variable| {
+                    try self.processVariable(variable, &t, context, do_instruments);
                 }
-                if (do_instruments)
-                    try self.processInstruments(par.node, t, context);
 
                 // Comma
-                if (self.extractNode(par, .comma)) |c|
+                if (self.extractNode(parameter, .comma)) |c|
                     _ = try self.processNode(c, context, do_instruments);
 
                 return t;
@@ -1410,7 +1536,7 @@ fn resolveNode(self: *@This(), node: NodeId, context: *TraverseContext, do_instr
                         r.type.array.dim[i] = if (indexer) |ii| ii.constant orelse 0 else 0;
                     } else {
                         r.type = .{ .array = .{
-                            .dim = try self.config.allocator.alloc(usize, array.items.length()),
+                            .dim = try self.arena.allocator().alloc(usize, array.items.length()),
                             .base = r.type.basic,
                         } };
 
@@ -1438,14 +1564,18 @@ fn resolveNode(self: *@This(), node: NodeId, context: *TraverseContext, do_instr
                 null else null;
         },
         .identifier => // NOT processed when inside selection (see .selection prong)
+        // resolve as a variable
         try context.scope.resolveVariable(self.config.allocator, tree.token(node).text(source), &self.config.spec) orelse
-            try context.scope.resolveType(self.config.allocator, tree.token(node).text(source), &self.config.spec),
+            // resolve as an user type name
+            try context.scope.resolveType(self.config.allocator, tree.token(node).text(source), &self.config.spec) orelse
+            // Fall back to resolving this identifier as a type itself (for example when processing a function declaration return type identifier)
+            CompoundResult{ .type = .{ .basic = tree.token(node).text(source) } },
         .infix => {
             const infix = analyzer.syntax.InfixExpression.tryExtract(tree, node) orelse return Error.InvalidTree;
             const result = if (infix.get(.op, tree)) |op| if (infix.get(.left, tree)) |left|
-                if (try self.processExpression(left.node, context, do_instruments, false)) |left_result|
+                if (try self.processExpression(left.node, context, do_instruments, false, false, null)) |left_result|
                     sema.resolveInfix(op.inner, left_result, if (infix.get(.right, tree)) |right|
-                        try self.processExpression(right.node, context, do_instruments, false)
+                        try self.processExpression(right.node, context, do_instruments, false, false, null)
                     else
                         null)
                 else
@@ -1457,14 +1587,17 @@ fn resolveNode(self: *@This(), node: NodeId, context: *TraverseContext, do_instr
         },
         .postfix => {
             const postfix = analyzer.syntax.PostfixExpression.tryExtract(tree, node) orelse return Error.InvalidTree;
-            const result = if (postfix.get(.expression, tree)) |ex| try self.processExpression(ex.node, context, do_instruments, false) else null;
+            const result = if (postfix.get(.expression, tree)) |ex|
+                try self.processExpression(ex.node, context, do_instruments, false, false, null)
+            else
+                null;
             // ignore the operator and return the previous value
             _ = try self.processNode(try self.extractNodeForce(postfix, .op), context, do_instruments);
 
             return result;
         },
         .number => sema.resolveNumber(tree.token(node).text(source)),
-        .declaration => { // TODO can be inside struct
+        .declaration => {
             const declaration = analyzer.syntax.Declaration.tryExtract(tree, node) orelse return Error.InvalidTree;
 
             const previous = context.statement;
@@ -1487,23 +1620,12 @@ fn resolveNode(self: *@This(), node: NodeId, context: *TraverseContext, do_instr
             // Variables
             if (self.extract(declaration, .variables)) |variables| {
                 var it: analyzer.syntax.Variables.Iterator = variables.iterator();
-                while (it.next(tree)) |variable| {
-                    const var_node = variable.node;
-                    const var_node_text = tree.nodeSpan(var_node).text(source);
-                    if (try self.resolveNode(var_node, context, false)) |var_result| {
-                        if (var_result.constant) |cons| {
-                            t.constant = cons;
-                        }
-                    }
-
-                    try context.scope.fillVariable(self.config.allocator, var_node_text, t);
-                    if (do_instruments)
-                        try self.processInstruments(var_node, t, context);
-                }
+                while (it.next(tree)) |variable| try self.processVariable(variable, &t, context, do_instruments);
                 if (do_instruments)
                     try self.processInstruments(variables.getNode(), t, context);
             }
 
+            // Semicolon
             if (self.extractNode(declaration, .semi)) |semi| {
                 _ = try self.processNode(semi, context, do_instruments);
             }
@@ -1516,42 +1638,74 @@ fn resolveNode(self: *@This(), node: NodeId, context: *TraverseContext, do_instr
 }
 
 /// Do not pass compile-time strings to this function, as they are not copied
-pub fn insertStartFree(self: *@This(), string: String, offset: usize) std.mem.Allocator.Error!void {
-    return self.inserts.insertStartFree(string, offset);
+pub fn insertHeadFree(self: *@This(), string: String, offset: usize) std.mem.Allocator.Error!void {
+    return self.inserts.insertHeadFree(string, offset);
 }
 
 /// Do not pass compile-time strings to this function, as they are not copied
-pub fn insertEndFree(self: *@This(), string: String, offset: usize, consume_next: u32) std.mem.Allocator.Error!void {
-    return self.inserts.insertEndFree(string, offset, consume_next);
+pub fn insertTailFree(self: *@This(), string: String, offset: usize, consume_next: u32) std.mem.Allocator.Error!void {
+    return self.inserts.insertTailFree(string, offset, consume_next);
 }
 
-pub fn insertStart(self: *@This(), string: String, offset: usize) std.mem.Allocator.Error!void {
-    return self.inserts.insertStart(string, offset);
+/// This function bypasses the context's `inserts` so it should be used carefully when inserting code into expressions
+pub fn insertHead(self: *@This(), string: String, offset: usize) std.mem.Allocator.Error!void {
+    return self.inserts.insertHead(string, offset);
 }
 
-pub fn insertEnd(self: *@This(), string: String, offset: usize, consume_next: u32) std.mem.Allocator.Error!void {
-    return self.inserts.insertEnd(string, offset, consume_next);
+/// Insert a string after the last detected directive in source code.
+/// The directive should end with newline because preprocessor defintions must not have anything before them on the line.
+pub fn insertDirective(self: *@This(), string: String) std.mem.Allocator.Error!void {
+    return self.insertHead(string, self.after_directives);
 }
 
-/// Gets processor's result and frees the working memory
-pub fn apply(self: *@This()) !Result {
+/// Inserts a string after all the decls and uniforms
+pub fn insertFunction(self: *@This(), string: String) std.mem.Allocator.Error!void {
+    return self.insertTail(string, @max(self.after_directives, self.last_interface_decl, self.last_uniform_decl), 0);
+}
+
+/// This function bypasses the context's `inserts` so it should be used carefully when inserting code into expressions
+pub fn insertTail(self: *@This(), string: String, offset: usize, consume_next: u32) std.mem.Allocator.Error!void {
+    return self.inserts.insertTail(string, offset, consume_next);
+}
+
+/// Insert a string after the last detected output interface declaration in the source code
+pub fn insertInterface(self: *@This(), string: String) std.mem.Allocator.Error!void {
+    return self.insertHead(string, self.last_interface_decl);
+}
+
+/// Insert a string after the last detected uniform declaration in the source code
+pub fn insertUniform(self: *@This(), string: String) std.mem.Allocator.Error!void {
+    return self.insertHead(string, self.last_uniform_decl);
+}
+
+pub fn pickSource(self: *@This(), context: *const TraverseContext, from: usize, to: usize) String {
+    const entry = context.inserts.inserts.getEntryFor(.{ .offset = from });
+    if (entry.node) |node| {
+        if (node.key.consume_next == to - from) {
+            if (node.key.inserts.last) |last| {
+                node.key.picked = true;
+                return last.data.string;
+            }
+        }
+    }
+
+    return self.config.source[from..to];
+}
+
+/// Gets processor's result and frees the working memory.
+/// Returns the new source code with the inserted instrumentation or null if no changes were made by the instrumentation
+pub fn apply(self: *@This()) !?ZString {
     var parts = try self.inserts.applyTo(self.config.source, self.config.allocator) orelse {
         try self.addDiagnostic(
-            try self.print("Instrumentation was requested but no inserts were generated for stage {s}", .{@tagName(self.config.shader_stage)}),
+            try self.print("Instrumentation was requested but no inserts were generated for stage {s}", .{@tagName(self.config.stage_type)}),
             null,
             null,
             null,
         );
-        return Result{ .length = 0, .source = null, .spirv = null };
+        return null;
     };
-    try parts.append(self.config.allocator, 0); // null-terminate the string
 
-    const len = parts.items.len;
-    return Result{
-        .length = len,
-        .source = @ptrCast((try parts.toOwnedSlice(self.config.allocator)).ptr),
-        .spirv = null,
-    };
+    return try parts.toOwnedSliceSentinel(self.config.allocator, 0);
 }
 
 /// NOTE: When an error union is passed as `value`, the diagnostic is added only if the error has occured (so if you want to include it forcibly,
@@ -1602,15 +1756,18 @@ fn addDiagnostic(
 }
 
 /// A data structure for storing a collection of "insert" operations to be applied to a source code.
+/// Internally represented by a "treap" of doubly linked lists of `TaggedString` nodes.
 pub const Inserts = struct {
     pub const TaggedString = struct {
         free: bool,
         string: String,
     };
     pub const Insert = struct {
+        consume_next: u32 = 0,
         /// offset in the original non-instrumented source code
         offset: usize,
-        consume_next: u32 = 0,
+        /// Has the insert been picked up by a different insert?
+        picked: bool = false,
         inserts: std.DoublyLinkedList(TaggedString),
 
         pub fn order(a: @This(), b: @This()) std.math.Order {
@@ -1647,17 +1804,17 @@ pub const Inserts = struct {
     }
 
     /// Used for variable watches (needto be executed before a breakpoint)
-    pub fn insertStart(self: *@This(), string: String, offset: usize) std.mem.Allocator.Error!void {
-        try self.insertStartImpl(string, offset, false);
+    pub fn insertHead(self: *@This(), string: String, offset: usize) std.mem.Allocator.Error!void {
+        try self.insertHeadImpl(string, offset, false);
     }
 
     /// Used for variable watches (needto be executed before a breakpoint).
     /// The `string` will be freed after the `Inserts` is deinitialized.
-    pub fn insertStartFree(self: *@This(), string: String, offset: usize) std.mem.Allocator.Error!void {
-        try self.insertStartImpl(string, offset, true);
+    pub fn insertHeadFree(self: *@This(), string: String, offset: usize) std.mem.Allocator.Error!void {
+        try self.insertHeadImpl(string, offset, true);
     }
 
-    fn insertStartImpl(self: *@This(), string: String, offset: usize, free: bool) std.mem.Allocator.Error!void {
+    fn insertHeadImpl(self: *@This(), string: String, offset: usize, free: bool) std.mem.Allocator.Error!void {
         var entry = self.inserts.getEntryFor(.{ .offset = offset, .inserts = std.DoublyLinkedList(TaggedString){} });
         const new_lnode = try self.lnode_pool.create();
         new_lnode.* = .{ .data = .{ .string = string, .free = free } };
@@ -1670,19 +1827,19 @@ pub const Inserts = struct {
         }
     }
 
-    /// Used for breakpoints (after a breakpoint no action should occur)
+    /// Used for exmaple for breakpoints (after a breakpoint no action should occur)
     /// Consume next `consume_next` characters after the inserted string
-    pub fn insertEnd(self: *@This(), string: String, offset: usize, consume_next: u32) std.mem.Allocator.Error!void {
-        try self.insertEndImpl(string, offset, consume_next, false);
+    pub fn insertTail(self: *@This(), string: String, offset: usize, consume_next: u32) std.mem.Allocator.Error!void {
+        try self.insertTailImpl(string, offset, consume_next, false);
     }
-    /// Used for breakpoints (after a breakpoint no action should occur).
+    /// Used for example for breakpoints (after a breakpoint no action should occur).
     /// Consume next `consume_next` characters after the inserted string.
     /// The `string` will be freed after the `Inserts` is deinitialized.
-    pub fn insertEndFree(self: *@This(), string: String, offset: usize, consume_next: u32) std.mem.Allocator.Error!void {
-        try self.insertEndImpl(string, offset, consume_next, true);
+    pub fn insertTailFree(self: *@This(), string: String, offset: usize, consume_next: u32) std.mem.Allocator.Error!void {
+        try self.insertTailImpl(string, offset, consume_next, true);
     }
 
-    fn insertEndImpl(self: *@This(), string: String, offset: usize, consume_next: u32, free: bool) std.mem.Allocator.Error!void {
+    fn insertTailImpl(self: *@This(), string: String, offset: usize, consume_next: u32, free: bool) std.mem.Allocator.Error!void {
         var entry = self.inserts.getEntryFor(Insert{
             .offset = offset,
             .consume_next = consume_next,
@@ -1692,7 +1849,10 @@ pub const Inserts = struct {
         new_lnode.* = .{ .data = .{ .string = string, .free = free } };
         if (entry.node) |node| {
             node.key.inserts.append(new_lnode);
-            node.key.consume_next += consume_next;
+            if (node.key.consume_next != consume_next) {
+                log.warn("Insert '{s}' at {d} consume clash: {d} over {d}", .{ string, offset, consume_next, node.key.consume_next });
+                node.key.consume_next = @max(node.key.consume_next, consume_next);
+            }
         } else {
             const new_node = try self.node_pool.create();
             entry.key.inserts.append(new_lnode);
@@ -1720,11 +1880,11 @@ pub const Inserts = struct {
 
     /// Apply the inserts to the source code which has cut the first `offset` characters. Useful when processing only a part of the source code.
     pub fn applyToOffseted(self: *@This(), source: String, offset: usize, allocator: std.mem.Allocator) !?std.ArrayListUnmanaged(u8) {
-        var parts = try std.ArrayListUnmanaged(u8).initCapacity(allocator, source.len + 1 - offset);
+        var result = try std.ArrayListUnmanaged(u8).initCapacity(allocator, source.len + 1 - offset);
 
         var it = self.inserts.inorderIterator(); //Why can't I iterate on const Treap?
         if (it.current == null) {
-            parts.deinit(allocator);
+            result.deinit(allocator);
             return null;
         } else {
             var previous: ?*Treap.Node = null;
@@ -1741,7 +1901,7 @@ pub const Inserts = struct {
                                 );
                             }
                             // write the rest of code
-                            try parts.appendSlice(allocator, source[prev.key.offset + prev.key.consume_next - offset ..]);
+                            try result.appendSlice(allocator, source[prev.key.offset + prev.key.consume_next - offset ..]);
                             break;
                         }
                         const prev_combined = prev.key.offset + prev.key.consume_next;
@@ -1756,23 +1916,33 @@ pub const Inserts = struct {
                         }
                         break :blk prev_combined;
                     } else 0;
+                // write the code before the insert and the previous insert
+                try result.appendSlice(allocator, source[@min(prev_offset, node.key.offset) - offset .. node.key.offset - offset]);
 
-                try parts.appendSlice(allocator, source[@min(prev_offset, node.key.offset) - offset .. node.key.offset - offset]);
-
-                var inserts_iter = inserts.first;
-                while (inserts_iter) |inserts_node| : (inserts_iter = inserts_node.next) { //for each part to insert at the same offset
-                    const to_insert = inserts_node.data;
-                    try parts.appendSlice(allocator, to_insert.string);
+                // write the inserts
+                if (!node.key.picked) { // TODO picked on individual TaggedStrings
+                    var inserts_iter = inserts.first;
+                    while (inserts_iter) |inserts_node| : (inserts_iter = inserts_node.next) { //for each part to insert at the same offset
+                        const to_insert = inserts_node.data;
+                        // skip multiple consecutive newlines
+                        var from: usize = 0;
+                        if (result.items.len > 0 and result.items[result.items.len - 1] == '\n') {
+                            while (from < to_insert.string.len) : (from += 1) {
+                                if (to_insert.string[from] != '\n') break;
+                            }
+                        }
+                        try result.appendSlice(allocator, to_insert.string[from..]);
+                    }
                 }
             } else {
                 // write the rest of code
                 const from = previous.?.key.offset + previous.?.key.consume_next - offset;
                 if (from < source.len) {
-                    try parts.appendSlice(allocator, source[from..]);
+                    try result.appendSlice(allocator, source[from..]);
                 }
             }
         }
-        return parts;
+        return result;
     }
 };
 
@@ -1791,6 +1961,8 @@ pub const OutputStorage = struct {
     lazy: bool = false,
     /// This can be specified for the backend instrument clients to not read the whole buffer, but only a part of it.
     readback_offset: usize = 0,
+    /// Fill the storage with zeroes before each draw/compute call
+    zero: bool = false,
 
     /// Does not copy name
     fn nextInterface(
@@ -1799,7 +1971,7 @@ pub const OutputStorage = struct {
         fit_into_component: ?OutputStorage.Location,
         component: ?usize,
     ) !OutputStorage {
-        switch (config.shader_stage) {
+        switch (config.stage_type) {
             .gl_fragment, .vk_fragment, .gl_vertex, .vk_vertex => {
                 if (fit_into_component) |another_stor| {
                     if (another_stor == .interface and component != null) {
@@ -1986,7 +2158,3 @@ pub const VariableInstrumentation = struct {
         self.symbol = try self.symbol.copy(allocator);
     }
 };
-
-fn FnErrorSet(comptime f: type) type {
-    return @typeInfo(@typeInfo(f).@"fn".return_type.?).error_union.error_set;
-}

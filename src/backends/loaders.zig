@@ -34,6 +34,7 @@ const String = []const u8;
 const ZString = [:0]const u8;
 const CString = [*:0]const u8;
 const GetProcAddressSignature = *const fn (name: CString) callconv(.c) ?gl.PROC;
+const DynLib = if (builtin.link_libc) std.DynLib else common.C.DlDynLib(@ptrCast(&dlopen));
 
 // TODO multi-context
 // TODO wasm
@@ -42,7 +43,7 @@ pub const APIs = struct {
         pub const wgl = struct {
             pub const name = "wgl";
             const names = [_]String{"C:\\Windows\\System32\\opengl32.dll"};
-            pub var lib: ?std.DynLib = null;
+            pub var lib: ?DynLib = null;
             pub var loader: ?GetProcAddressSignature = null;
             const default_loaders = [_]String{"wglGetProcAddress"};
             var possible_loaders: []const String = &@This().default_loaders;
@@ -69,7 +70,7 @@ pub const APIs = struct {
         pub const custom = struct {
             pub const name = "custom";
             var names: []const String = &[_]String{};
-            pub var lib: ?std.DynLib = null;
+            pub var lib: ?DynLib = null;
             pub var loader: ?GetProcAddressSignature = null;
             var possible_loaders: []const String = &.{};
             var make_current_names: []const ZString = &.{""};
@@ -90,7 +91,7 @@ pub const APIs = struct {
             pub const name = "glX";
             //TODO also "libOpenGL.so" ?
             const names: []const String = &.{ "libGL" ++ builtin.target.dynamicLibSuffix(), "libGLX" ++ builtin.target.dynamicLibSuffix() };
-            pub var lib: ?std.DynLib = null;
+            pub var lib: ?DynLib = null;
             pub var loader: ?GetProcAddressSignature = null;
             const default_loaders = [_]String{ "glXGetProcAddress", "glXGetProcAddressARB" };
             var possible_loaders: []const String = &@This().default_loaders;
@@ -123,7 +124,7 @@ pub const APIs = struct {
         pub const egl = struct {
             pub const name = "egl";
             const names: []const String = &.{"libEGL" ++ builtin.target.dynamicLibSuffix()};
-            pub var lib: ?std.DynLib = null;
+            pub var lib: ?DynLib = null;
             pub var loader: ?GetProcAddressSignature = null;
             const default_loaders = [_]String{"eglGetProcAddress"};
             var possible_loaders: []const String = &@This().default_loaders;
@@ -160,7 +161,7 @@ pub const APIs = struct {
                 "/System/Library/Frameworks/OpenGL.framework/OpenGL",
                 "/System/Library/Frameworks/OpenGL.framework/Libraries/libGL.dylib",
             };
-            pub var lib: ?std.DynLib = null;
+            pub var lib: ?DynLib = null;
             pub var loader: ?GetProcAddressSignature = null;
             const default_loaders = [_]String{"CGLGetProcAddress"};
             var possible_loaders: []const String = &@This().default_loaders;
@@ -186,7 +187,7 @@ pub const APIs = struct {
         pub const custom = struct {
             pub const name = "custom";
             var names: []String = &.{};
-            pub var lib: ?std.DynLib = null;
+            pub var lib: ?DynLib = null;
             pub var loader: ?GetProcAddressSignature = null;
             var make_current_names: []const ZString = &.{""};
             pub var make_current: struct {
@@ -301,69 +302,73 @@ pub fn checkIgnoredProcess() void {
     }
     ignored = ignored or ignored_this;
 }
-
 // Intercept dlopen on POSIX systems
-comptime {
-    if (builtin.os.tag != .windows) {
-        const INTERPOSE = extern struct {
-            replacement: ?*const anyopaque,
-            replacee: ?*const anyopaque,
+const INTERPOSE = if (builtin.os.tag != .windows) extern struct {
+    replacement: ?*const anyopaque,
+    replacee: ?*const anyopaque,
 
-            fn dlopen(name: ?[*:0]u8, mode: c_int) callconv(.c) ?*const anyopaque {
-                // Check for initialization
-                if (APIs.originalDlopen == null) {
-                    APIs.originalDlopen = @alignCast(@ptrCast(std.c.dlsym(c.RTLD_NEXT, "dlopen")));
-                    if (APIs.originalDlopen == null) {
-                        log.err("Failed to find original dlopen: {s}", .{c.dlerror()});
-                    }
+    fn dlopen(name: ?[*:0]u8, mode: c_int) callconv(.c) ?*const anyopaque {
+        // Check for initialization
+        if (APIs.originalDlopen == null) {
+            if (common.C.dlsym) |dlsym_found|
+                APIs.originalDlopen = @alignCast(@ptrCast(dlsym_found(c.RTLD_NEXT, "dlopen")))
+            else {
+                log.err("Didn't link to dlsym", .{});
+                return null;
+            }
+            if (APIs.originalDlopen == null) {
+                log.err("Failed to find original dlopen: {?s}", .{common.C.dlerror()});
+            }
 
-                    if (!common.initialized) {
-                        common.init() catch |err|
-                            log.err("Failed to initialize: {any}", .{err});
-                    }
-                }
-                checkIgnoredProcess();
-                if (name != null) {
-                    var name_span = std.mem.span(name.?);
+            if (!common.initialized) {
+                common.init() catch |err|
+                    log.err("Failed to initialize: {any}", .{err});
+            }
+        }
+        checkIgnoredProcess();
+        if (name != null) {
+            var name_span = std.mem.span(name.?);
 
-                    // Ignore libraries marked with '?' and pass them to the original dlopen
-                    if (name_span[name_span.len - 1] == '?') {
-                        name_span[name_span.len - 1] = 0; // kindly replace with sentinel
-                        const result = APIs.originalDlopen.?(name, mode);
-                        if (result == null) {
-                            log.debug("Failed original dlopen {?s}: {?s}", .{ name, @as(?CString, c.dlerror()) });
-                        }
-                        return result;
-                    }
-                    if (!ignored) inline for (_platform_gl_libs) |lib| {
-                        for (lib.names) |lib_name| {
-                            if (std.mem.startsWith(u8, name_span, std.fs.path.basename(lib_name))) {
-                                log.debug("Intercepting dlopen for API {s}", .{name_span});
-                                return APIs.originalDlopen.?(@ptrCast(options.deshaderLibName ++ &[_]u8{0}), mode);
-                            }
-                        }
-                    };
-                }
+            // Ignore libraries marked with '?' and pass them to the original dlopen
+            if (name_span[name_span.len - 1] == '?') {
+                name_span[name_span.len - 1] = 0; // kindly replace with sentinel
                 const result = APIs.originalDlopen.?(name, mode);
                 if (result == null) {
-                    log.debug("Failed ignored dlopen {?s}: {?s}", .{ name, @as(?CString, c.dlerror()) });
+                    log.debug("Failed original dlopen {?s}: {?s}", .{ name, common.C.dlerror() });
                 }
                 return result;
             }
-        };
+            if (!ignored) inline for (_platform_gl_libs) |lib| {
+                for (lib.names) |lib_name| {
+                    if (std.mem.startsWith(u8, name_span, std.fs.path.basename(lib_name))) {
+                        log.debug("Intercepting dlopen for API {s}", .{name_span});
+                        return APIs.originalDlopen.?(@ptrCast(options.deshaderLibName ++ &[_]u8{0}), mode);
+                    }
+                }
+            };
+        }
+        const result = APIs.originalDlopen.?(name, mode);
+        if (result == null) {
+            log.debug("Failed ignored dlopen {?s}: {?s}", .{ name, common.C.dlerror() });
+        }
+        return result;
+    }
+} else void;
 
+pub const dlopen = INTERPOSE.dlopen;
+
+comptime {
+    if (builtin.os.tag == .macos) {
         const interpose = INTERPOSE{
             .replacement = &INTERPOSE.dlopen,
-            .replacee = &c.dlopen,
+            .replacee = &std.c.dlopen,
         };
-        if (builtin.os.tag == .macos) {
-            @export(interpose, .{
-                .name = "_interpose_dlopen",
-                .section = "__DATA,__interpose",
-            });
-        }
-        @export(&INTERPOSE.dlopen, .{ .name = "dlopen" });
+        @export(interpose, .{
+            .name = "_interpose_dlopen",
+            .section = "__DATA,__interpose",
+        });
     }
+    @export(&INTERPOSE.dlopen, .{ .name = "dlopen" });
 }
 
 const _known_gl_loaders =
@@ -507,10 +512,10 @@ pub fn loadGlLib() !void {
                     if (options.logInterception) log.debug("Found get current {s}", .{gl_lib.get_current_name});
                 }
             } else |err| {
-                if (builtin.os.tag == .linux and builtin.link_libc) {
-                    const err_to_print = c.dlerror();
+                if (builtin.os.tag == .linux) {
+                    const err_to_print = common.C.dlerror();
                     if (err_to_print != null) {
-                        log.debug("Failed to open {s}: {s}", .{ full_lib_name, err_to_print });
+                        log.debug("Failed to open {s}: {s}", .{ full_lib_name, err_to_print.? });
                     } else {
                         log.debug("Failed to open {s}: {any}", .{ full_lib_name, err });
                     }
@@ -523,7 +528,7 @@ pub fn loadGlLib() !void {
 }
 
 /// Mut be absolute path on Windows
-fn loadNotDeshaderLibrary(original_name: []const u8) !std.DynLib {
+fn loadNotDeshaderLibrary(original_name: []const u8) !DynLib {
     if (builtin.os.tag == .windows and common.env.get("WINELOADER") == null and blk: {
         const this_name = try common.selfDllPathAlloc(common.allocator, "");
         defer common.allocator.free(this_name);
@@ -533,10 +538,10 @@ fn loadNotDeshaderLibrary(original_name: []const u8) !std.DynLib {
         const renamed_name = try std.mem.concat(common.allocator, u8, &.{ "original.", std.fs.path.basename(original_name) });
         try renamed_libs.append(common.allocator, renamed_name);
         try common.symlinkOrCopy(std.fs.cwd(), original_name, renamed_name);
-        return std.DynLib.open(renamed_name);
+        return DynLib.open(renamed_name);
     } else {
         // On Linux we use LD_PRELOAD so there is no conflict with original name
-        return std.DynLib.open(original_name);
+        return DynLib.open(original_name);
     }
 }
 

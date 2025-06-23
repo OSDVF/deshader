@@ -7,3 +7,7 @@ pub fn convert(from: anytype, to: anytype) @TypeOf(to) {
     }
     return result;
 }
+
+pub fn FnErrorSet(comptime f: type) type {
+    return @typeInfo(@typeInfo(f).@"fn".return_type.?).error_union.error_set;
+}

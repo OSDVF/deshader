@@ -230,11 +230,10 @@ pub fn getSelfThreadId() if (builtin.os.tag == .windows) std.os.windows.HANDLE e
 
 pub fn getSelfThreadName(allocator: std.mem.Allocator) !String {
     var result_buffer: [std.Thread.max_name_len:0]u8 = undefined; // On POSIX, thread names are restricted to 16 bytes
-    const thread_id = getSelfThreadId();
     if (builtin.os.tag == .windows) {
         // SAFETY: assigned by `GetThreadDescription`
         var buffer: [*c]std.os.windows.WCHAR = undefined;
-        const result = c.GetThreadDescription(thread_id, &buffer);
+        const result = c.GetThreadDescription(getSelfThreadId(), &buffer);
         if (result == 0) {
             return std.os.windows.unexpectedError(std.os.windows.kernel32.GetLastError());
         }
@@ -248,7 +247,12 @@ pub fn getSelfThreadName(allocator: std.mem.Allocator) !String {
 
         return allocator.dupe(u8, result_buffer[0..len]);
     } else {
-        const err = std.c.pthread_getname_np(thread_id, @ptrCast(&result_buffer), @intCast(result_buffer.len + 1)); //including the null terminator
+        const err = if (builtin.link_libc)
+            //including the null terminator
+            std.c.pthread_getname_np(getSelfThreadId(), @ptrCast(&result_buffer), @intCast(result_buffer.len + 1))
+        else
+            try std.posix.prctl(std.posix.PR.GET_NAME, .{@intFromPtr(&result_buffer)});
+
         switch (@as(std.c.E, @enumFromInt(err))) {
             .SUCCESS => return allocator.dupe(u8, result_buffer[0..(std.mem.indexOfScalar(u8, &result_buffer, 0) orelse 0) :0]),
             .RANGE => unreachable,
