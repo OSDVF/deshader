@@ -358,7 +358,7 @@ threads: []usize = undefined,
 after_directives: usize = 0,
 // SAFETY: assigned in setup()
 arena: std.heap.ArenaAllocator = undefined,
-/// Node IDs of function declarations mapped by the function names. It will contain only declarations that have full body
+/// Node IDs of function declarations mapped by the function names. It will contain only declarations that have full body.
 functions: std.StringHashMapUnmanaged(NodeId) = .empty,
 /// Position of the last output interface declaration in source code
 last_interface_decl: usize = 0,
@@ -379,11 +379,7 @@ scratch: std.AutoArrayHashMapUnmanaged(Instrument.ID, *anyopaque) = .empty,
 /// Both the key and the value are stored as Treap's Key (a bit confusing)
 inserts: Inserts = .{}, // Will be inserted many times but iterated only once at applyTo
 
-//
-// Instrumentation privitives - identifiers for various storage and control variables
-//
-
-/// These are not meant to be used externally because they will be postfixed with a random number or stage name
+/// These strings can be used inside Instruments to maintain a consistent naming scheme.
 pub const templates = struct {
     /// Used to filter out the variables that are added by deshader when querying program outputs
     pub const prefix = "deshader_";
@@ -401,6 +397,7 @@ pub fn deinit(self: *@This()) void {
     self.config.allocator.free(self.threads);
     self.inserts.deinit(self.config.allocator);
     self.scratch.deinit(self.config.allocator);
+    self.functions.deinit(self.config.allocator);
     self.arena.deinit();
 }
 
@@ -428,7 +425,6 @@ pub fn findIndirectParent(tree: analyzer.parse.Tree, node: Processor.NodeId, nee
 /// Should be run on semi-initialized `Output` (only fields with no default values need to be initialized)
 pub fn setup(self: *@This()) !void {
     // TODO explicit uniform locations
-    // TODO place outputs with explicit locations at correct place
     self.arena = std.heap.ArenaAllocator.init(self.config.allocator);
     self.rand = std.Random.DefaultPrng.init(@intCast(std.time.timestamp()));
     self.inserts.init(self.config.allocator);

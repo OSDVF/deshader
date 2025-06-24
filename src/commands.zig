@@ -636,11 +636,14 @@ fn getInnerType(comptime t: type) struct { type: type, isOptional: bool } {
 }
 
 pub const Event = union(enum) {
+    breakpoint: dap.BreakpointEvent,
     connected,
-    message: String,
-    @"error",
     close,
+    end,
+    @"error",
     invalidated: dap.InvalidatedEvent,
+    message: String,
+    output,
     stop: struct {
         step: usize,
         shader: usize,
@@ -650,9 +653,7 @@ pub const Event = union(enum) {
     },
     stopOnDataBreakpoint: usize,
     stopOnFunction: String,
-    breakpoint: dap.BreakpointEvent,
-    output,
-    end,
+    thread: dap.ThreadEvent,
 
     pub fn jsonStringify(self: @This(), jw: anytype) !void {
         switch (self) { // do not include the event name
@@ -1048,8 +1049,29 @@ pub const commands = struct {
         instance.?.unPause();
     }
 
-    pub fn scopes(_: ?ArgumentsMap) !void {
-        //TODO
+    pub fn scopes(_: ?ArgumentsMap) !String {
+        return common.allocator.dupe(u8, "[]"); //TODO
+        //const in_params = try parseArgs(dap.ScopesArguments, args);
+        //const locator = frontend.Running.Locator.parse(in_params.value.shader);
+        //const service = try locator.service();
+        //const stage = service.Shaders.all.get(locator.stage()).?;
+        //const program = stage.program.?;
+        //const p_state = &(program.state orelse return frontend.Error.NoInstrumentation);
+        //const controls = instruments.Variables.controls(&p_state.channels) orelse return frontend.Error.NoInstrumentation;
+        //const parts = in_params.value.frameId.parts();
+        //if (try controls.setDump(.{ .id = @intCast(parts.first), .counter = @intCast(parts.second) }))
+        //    program.state.?.dirty = true;
+        //
+        //service.user_action = true;
+        //
+        //if (instance.?.paused) instance.?.unPause();
+        //// will reinstrument
+        //
+        //return std.json.stringifyAlloc(
+        //    common.allocator,
+        //    try instruments.Variables.scopes(&p_state.channels, common.allocator, in_params.value.frameId),
+        //    json_options,
+        //);
     }
 
     pub fn addBreakpoint(args: ?ArgumentsMap) !String {
@@ -1244,8 +1266,17 @@ pub const commands = struct {
         return std.json.stringifyAlloc(common.allocator, threads_list.items, json_options);
     }
 
-    pub fn variables(_: ?ArgumentsMap) !void {
-        //TODO
+    pub fn variables(args: ?ArgumentsMap) !String {
+        const in_params = try parseArgs(dap.VariablesArguments, args);
+        const locator = frontend.Running.Locator.parse(in_params.value.shader);
+        const v = try instruments.Variables.variables(common.allocator, locator, in_params.value.variablesReference);
+        defer for (v) |variable| {
+            common.allocator.free(variable.type.?);
+        };
+
+        if (instance.?.paused) instance.?.unPause();
+
+        return std.json.stringifyAlloc(common.allocator, v, json_options);
     }
 
     pub fn writeMemory(_: ?ArgumentsMap) !void {
@@ -1672,7 +1703,7 @@ const free_funcs = struct {
     const readMemory = stringReturning;
     const rename = stringReturning;
     const runningShaders = stringReturning;
-    //const scopes = stringReturning;
+    const scopes = stringReturning;
     const setDataBreakpoint = stringReturning;
     // const setExpression = stringReturning;
     //const setFunctionBreakpoint = stringReturning;
@@ -1681,6 +1712,6 @@ const free_funcs = struct {
     const settings = stringArray;
     //const stepIn = stringReturning;
     //const stepOut = stringReturning;
-    // const variables = stringReturning;
+    const variables = stringReturning;
     // const writeMemory = stringReturning;
 };

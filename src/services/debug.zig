@@ -19,6 +19,8 @@
 //! The `Source` interface (commonly seen as `source` field) is replaced by `path` string field.
 //!
 //! `InvalidatedEvent` is enriched with `context` and `numContexts` fields.
+//! `ScopesArguments` is enriched with `shader` field.
+//! `VariablesArguments` is enriched with `shader` and field.
 const std = @import("std");
 
 const String = []const u8;
@@ -104,9 +106,22 @@ pub const TerminatedEvent = struct {
 };
 
 pub const ThreadEvent = struct {
-    /// 'started', 'exited'
-    reason: String,
+    reason: @This().Reason,
+    /// `Running.Locator.impl`
     threadId: usize,
+
+    pub const Reason = union(enum) {
+        started: void,
+        exited: void,
+        other: String,
+
+        pub fn jsonStringify(self: @This(), jw: anytype) !void {
+            switch (self) { // do not include the event name
+                .started, .exited => try jw.write(@tagName(self)),
+                .other => |s| try jw.write(s),
+            }
+        }
+    };
 };
 
 pub const OutputEvent = struct {
@@ -742,11 +757,11 @@ pub const StackTraceRequest = struct {
 pub const StackTraceArguments = struct {
     threadId: usize,
 
-    startFrame: ?usize,
+    startFrame: ?usize = null,
 
-    levels: ?usize,
+    levels: ?usize = null,
 
-    format: ?StackFrameFormat,
+    format: ?StackFrameFormat = null,
 };
 
 pub const StackTraceResponse = struct {
@@ -764,7 +779,9 @@ pub const ScopesRequest = struct {
 };
 
 pub const ScopesArguments = struct {
-    frameId: usize,
+    frameId: StackFrame.Id,
+    /// Deshader-specific. See `RunningShader.id`.
+    shader: usize,
 };
 
 pub const ScopesResponse = struct {
@@ -780,7 +797,9 @@ pub const VariablesRequest = struct {
 };
 
 pub const VariablesArguments = struct {
-    variablesReference: usize,
+    variablesReference: Scope.VariablesReference,
+    /// Deshader-specific. See `RunningShader.id`.
+    shader: usize,
     //'indexed' | 'named'
     filter: ?String,
 
@@ -1158,7 +1177,7 @@ pub const Thread = struct {
     name: String,
 };
 pub const StackFrame = struct {
-    id: usize,
+    id: Id,
     ///  The name of the stack frame, typically a method name.
     name: String,
     ///  The source of the frame.
@@ -1187,35 +1206,71 @@ pub const StackFrame = struct {
     moduleId: ?usize = null,
     /// 'normal' | 'label' | 'subtle'
     presentationHint: ?String = null,
+
+    /// Combined global step number (see `ReachedStep.id` and `ReachedStep.counter`).
+    pub const Id = TwoPackedNumbers(u32);
 };
 
 ///  A `Scope` is a named container for variables. Optionally a scope can map to a source or a range within a source.
 pub const Scope = struct {
     ///  Name of the scope such as 'Arguments', 'Locals', or 'Registers'. This String is shown in the UI as is and can be translated.
     name: String,
-    /// 'arguments' | 'locals' | 'registers' |...
-    presentationHint: ?String,
+    presentationHint: ?Presentation = null,
     ///  The variables of this scope can be retrieved by passing the value of `variablesReference` to the `variables` request
     /// as long as execution remains suspended. See 'Lifetime of Object References' in the Overview section for details.
-    variablesReference: usize,
+    variablesReference: VariablesReference,
 
-    namedVariables: ?usize,
+    namedVariables: ?usize = null,
 
-    indexedVariables: ?usize,
-    ///  If true, the usize of variables in this scope is large or expensive to retrieve.
+    indexedVariables: ?usize = null,
+    ///  If true, the number of variables in this scope is large or expensive to retrieve.
     expensive: bool,
     ///  The source for this scope.
-    path: String,
+    path: ?String = null,
     ///  The start line of the range covered by this scope.
-    line: ?usize,
+    line: ?usize = null,
     ///  Start position of the range covered by the scope. It is measured in UTF-16 code units and the client capability
     /// `columnsStartAt1` determines whether it is 0- or 1-based.
-    column: ?usize,
+    column: ?usize = null,
     ///  The end line of the range covered by this scope.
-    endLine: ?usize,
+    endLine: ?usize = null,
     ///  End position of the range covered by the scope. It is measured in UTF-16 code units and the client capability
     /// `columnsStartAt1` determines whether it is 0- or 1-based.
-    endColumn: ?usize,
+    endColumn: ?usize = null,
+
+    pub const Presentation = union(enum) {
+        arguments: void,
+        locals: void,
+        registers: void,
+        returnValue: void,
+        other: String,
+
+        pub fn jsonStringify(self: @This(), jw: anytype) !void {
+            switch (self) { // do not include the event name
+                .arguments, .locals, .registers, .returnValue => try jw.write(self),
+                else => try jw.write(self.other),
+            }
+        }
+
+        pub fn jsonParse(
+            allocator: std.mem.Allocator,
+            source: anytype,
+            options: std.json.ParseOptions,
+        ) std.json.ParseError(@TypeOf(source.*))!@This() {
+            const impl = try std.json.innerParse(String, allocator, source, options);
+            if (std.meta.stringToEnum(std.meta.Tag(@This()), impl)) |tag| {
+                switch (tag) {
+                    .other => return .{ .other = impl },
+                    inline else => |t| return @unionInit(@This(), t, {}),
+                }
+            } else {
+                return .{ .other = impl };
+            }
+        }
+    };
+
+    /// Step counter value and scope index
+    pub const VariablesReference = TwoPackedNumbers(u32);
 };
 
 pub const Variable = struct {
@@ -1224,20 +1279,20 @@ pub const Variable = struct {
 
     value: String,
 
-    type: ?String,
+    type: ?String = null,
     ///  Properties of a variable that can be used to determine how to render the variable in the UI.
-    presentationHint: ?VariablePresentationHint,
+    presentationHint: ?VariablePresentationHint = null,
     ///  The evaluatable name of this variable which can be passed to the `evaluate` request to fetch the variable's value.
-    evaluateName: ?String,
+    evaluateName: ?String = null,
     ///  If `variablesReference` is > 0, the variable is structured and its children can be retrieved by passing `variablesReference` to the
     /// `variables` request as long as execution remains suspended. See 'Lifetime of Object References' in the Overview section for details.
     variablesReference: usize,
 
-    namedVariables: ?usize,
+    namedVariables: ?usize = null,
 
-    indexedVariables: ?usize,
+    indexedVariables: ?usize = null,
 
-    memoryReference: ?String,
+    memoryReference: ?String = null,
 };
 ///  Properties of a variable that can be used to determine how to render the variable in the UI.
 pub const VariablePresentationHint = struct {
@@ -1427,3 +1482,52 @@ pub const ExceptionDetails = struct {
     ///  Details of the exception contained by this exception, if any.
     innerException: ?[]const ExceptionDetails,
 };
+
+pub fn TwoPackedNumbers(comptime T: type) type {
+    return extern struct {
+        pub const Base = T;
+        impl: T,
+
+        pub fn second(self: @This()) T {
+            return self.impl % 10000;
+        }
+
+        pub fn format(
+            self: @This(),
+            comptime _: []const u8,
+            _: std.fmt.FormatOptions,
+            writer: anytype,
+        ) !void {
+            const p = self.parts();
+            try writer.print("{d}.{d}", .{ p.first, p.second });
+        }
+
+        pub fn from(f: T, s: T) @This() {
+            return @This(){ .impl = f * 10000 + s };
+        }
+
+        pub fn first(self: @This()) T {
+            return self.impl / 10000;
+        }
+
+        pub fn jsonStringify(self: @This(), jw: anytype) !void {
+            try jw.write(self.impl);
+        }
+
+        pub fn jsonParse(
+            allocator: std.mem.Allocator,
+            source: anytype,
+            options: std.json.ParseOptions,
+        ) std.json.ParseError(@TypeOf(source.*))!@This() {
+            const impl = try std.json.innerParse(T, allocator, source, options);
+            return @This(){ .impl = impl };
+        }
+
+        pub fn parts(self: @This()) struct {
+            first: T,
+            second: T,
+        } {
+            return .{ .first = self.impl / 10000, .second = self.impl % 10000 };
+        }
+    };
+}

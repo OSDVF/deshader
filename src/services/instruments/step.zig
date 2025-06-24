@@ -18,6 +18,7 @@ const std = @import("std");
 const analyzer = @import("glsl_analyzer");
 const common = @import("common");
 const decls = @import("../../declarations.zig");
+const debug = @import("../debug.zig");
 const frontend = @import("../frontend.zig");
 const log = common.log;
 const Processor = @import("../processor.zig");
@@ -41,7 +42,7 @@ pub const tag = analyzer.parse.Tag.call;
 pub const id: Processor.Instrument.ID = 0x57e9;
 pub const sync_id: Processor.OutputStorage.ID = 0x51c;
 
-// Created in `preprocess` phase
+// Created in `preprocess` phase. Per-stage.
 pub const Controls = struct {
     /// Step IDs
     breakpoints: std.AutoHashMapUnmanaged(T, void) = .empty,
@@ -102,6 +103,10 @@ pub const Responses = struct {
         id: T,
         /// Linear stage-local step counter (basically simulates instruction pointer)
         counter: T,
+
+        pub fn toFrameId(self: @This()) debug.StackFrame.Id {
+            return debug.StackFrame.Id.from(self.id, self.counter);
+        }
     };
 };
 
@@ -127,7 +132,7 @@ const step_advance = "i";
 /// Check for condition
 const step_if = "if_";
 const hit_storage = Processor.templates.prefix ++ "global_hit_id";
-/// The step counter is local to a stage but shared across all its threads and basically simulates the instruction pointer.
+/// The step counter is local to a stage but shared across all its threads and basically simulates logical "instruction" time.
 pub const step_counter = Processor.templates.prefix ++ "step_counter";
 pub const local_was_hit = Processor.templates.prefix ++ "was_hit";
 /// One uint width buffer. Must be initialized to zero.

@@ -19,6 +19,7 @@ const std = @import("std");
 
 const backend = @import("gl.zig");
 const decls = @import("../declarations/instrumentation.zig");
+const debug = @import("../services/debug.zig");
 const frontend = @import("../services/frontend.zig");
 const gl = @import("gl");
 const instruments = @import("../services/instruments.zig");
@@ -181,12 +182,12 @@ pub const StackTrace = struct {
                 const stage = local_step.part.stage;
                 if (stage.state) |state| {
                     if (readbacks.get(instruments.StackTrace.id)) |readback| {
-                        if (instruments.StackTrace.theTrace(&state.channels)) |trace| {
+                        if (instruments.StackTrace.traceResponse(&state.channels)) |trace| {
                             const trace_length = std.mem.bytesAsValue(u32, readback.data[0..4]);
                             log.debug("Stack trace length {d}", .{trace_length.*});
                             const trace_data = std.mem.bytesAsSlice(
-                                instruments.Step.T,
-                                readback.data[4 .. 4 + (trace_length.* * @sizeOf(instruments.Step.T))],
+                                debug.StackFrame.Id,
+                                readback.data[4 .. 4 + (trace_length.* * @sizeOf(debug.StackFrame.Id))],
                             );
                             trace.* = trace_data;
                         }

@@ -18,6 +18,7 @@ const std = @import("std");
 
 const analyzer = @import("glsl_analyzer");
 const log = @import("common").log;
+const debug = @import("../debug.zig");
 const decls = @import("../../declarations.zig");
 const frontend = @import("../frontend.zig");
 const PivotThread = @import("pivot_thread.zig");
@@ -31,8 +32,8 @@ const String = []const u8;
 pub const id: Processor.Instrument.ID = 0xa1ab1e5;
 pub const default_max_size = 32;
 pub const default_max_frames = 3;
-/// Name of the uniform array of integers with the length of `Controls.max_frames`. The array should have values from `Controls.dump_frames`.
-pub const frames_name = Processor.templates.prefix ++ "dump_frames";
+/// Name of the uniform array of integers with the length of `Controls.max_frames`. The array should have values from `Controls.dump_counters`.
+pub const counters_name = Processor.templates.prefix ++ "dump_counters";
 
 pub const tag = analyzer.parse.Tag.call;
 pub const interface_format: Processor.OutputStorage.Location.Format = .@"4U32";
@@ -43,18 +44,41 @@ pub const dependencies = &.{ Step.id, PivotThread.id };
 const storage_name = Processor.templates.prefix ++ "variables";
 
 pub const Controls = struct {
+    allocator: std.mem.Allocator,
     /// Maximum number of frames to dump. Frames are numbered from the innermost to the outermost.
     ///
     max_frames: usize = default_max_frames,
     /// A set of variable names to dump ("watch")
     filter: std.StringHashMapUnmanaged(void) = .empty,
-    /// A list of step IDs at which the variables dump is requested. Muse be kept in sync with `dump_frames`.
-    /// Should have at maximum `max_frames` elements.
+    /// A list of global step IDs at which the variables dump is requested. Muse be kept in sync with `dump_counters`.
+    /// Should have at maximum `max_frames` elements. Is applied in the `instrument` phase.
     dump_steps: std.AutoArrayHashMapUnmanaged(Step.T, void) = .empty,
     /// A list of step counter values at which the variables dump is requested. Must be kept in sync with `dump_steps`.
-    /// Should have at maximum `max_frames` elements.
-    dump_frames: std.AutoArrayHashMapUnmanaged(Step.T, void) = .empty,
+    /// Should have at maximum `max_frames` elements. Meant to be applied as uniform variable (array of uints).
+    dump_counters: std.AutoArrayHashMapUnmanaged(Step.T, void) = .empty,
     storage_size: usize = default_max_size,
+
+    pub fn frameIndex(self: *@This(), frame: debug.StackFrame.Id) ?usize {
+        const index = self.dump_steps.getIndex(@intCast(frame.first())) orelse {
+            log.err("Could not find step ID dump index for {}", .{frame});
+            return null;
+        };
+        if (self.dump_counters.getIndex(@intCast(frame.second()))) |counter_i| if (counter_i != index) {
+            log.err("Inconsistent step ID and counter: {d}-> {d}, {d}->{d}", .{ frame.first(), index, frame.second(), counter_i });
+            return null;
+        } else {
+            log.err("Could not find step counter dump index for {}", .{frame});
+            return null;
+        };
+        return index;
+    }
+
+    /// Returns true if the specification became dirty
+    pub fn setDump(self: *@This(), step: Step.Responses.ReachedStep) !bool {
+        const c = try self.dump_counters.getOrPut(self.allocator, step.counter);
+        const s = try self.dump_steps.getOrPut(self.allocator, step.id);
+        return !c.found_existing or !s.found_existing; // should be the same value
+    }
 };
 
 pub const Scratch = struct {
@@ -64,7 +88,7 @@ pub const Scratch = struct {
 
 pub const Responses = struct {
     // TODO precompute all the possible scopes once and reuse them?
-    /// Variable scopes and smybols list corresponding to `Controls.dump_steps` and `Controls.dump_frames`
+    /// Variable scopes and smybols list corresponding to `Controls.dump_steps` and `Controls.dump_counters`
     dump: std.ArrayListUnmanaged(FunctionSnapshot) = .empty,
     /// Did all the variables fit into the storage or would it overflow
     fit: bool = true,
@@ -135,18 +159,12 @@ fn checkStorageSize(check: usize, max: usize, variable: String) bool {
     return true;
 }
 
-fn controls(processor: *Processor) ?*Controls {
-    const from_program = processor.config.program.getControl(*Controls, id);
-    std.debug.assert((from_program != null) == isProgramWide(processor));
-    // controls are per-stage when the storage is per-stage
-    return from_program orelse processor.config.stage.getControl(*Controls, id);
+pub fn controls(channels: *Processor.ProgramChannels) ?*Controls {
+    return channels.getControl(*Controls, id);
 }
 
-fn responses(processor: *Processor) ?*Responses {
-    const from_program = processor.config.program.getResponse(*Responses, id);
-    std.debug.assert((from_program != null) == isProgramWide(processor));
-    // responses are per-stage when the storage is per-stage
-    return from_program orelse processor.config.stage.getResponse(*Responses, id);
+pub fn responses(channels: *Processor.ProgramChannels) ?*Responses {
+    return channels.getResponse(*Responses, id);
 }
 
 fn writePrimitive(
@@ -346,11 +364,11 @@ pub fn finally(processor: *Processor) anyerror!void {
         .processor = processor,
         .index = 0,
     };
-    const resp = responses(processor).?;
-    const cont = controls(processor).?;
+    const resp = responses(processor.config.program).?;
+    const cont = controls(processor.config.program).?;
     for (resp.dump.items, 0..) |function_snapshot, frame_index| {
         // Iterate through the scopes recorded in `instrument()` which were requested to dump
-        const step_node: Processor.NodeId = scratch.value_ptr.steps.get(cont.dump_steps.keys()[frame_index]).?;
+        const step_node: Processor.NodeId = scratch.value_ptr.steps.get(cont.dump_steps.keys()[frame_index]) orelse continue;
         const step_span = processor.parsed.tree.nodeSpan(step_node);
         const call = analyzer.syntax.Call.tryExtract(processor.parsed.tree, step_node).?;
         const step = try Step.extractStep(processor, call);
@@ -362,12 +380,12 @@ pub fn finally(processor: *Processor) anyerror!void {
             var writer = command.writer(a);
 
             // The shader will write the variables from this scope if it was requested.
-            // At the end each frame will be writted at the correct value of the step counter
+            // At the end each frame will be written at the correct point - checking the value of the step counter
             // and together they will form the whole snapshot from all scopes corresponding to a single "stop event".
             if (step.wrapped) |_| {
-                try writer.print("((" ++ Step.step_counter ++ " == " ++ frames_name ++ "[{d}] - 1) ? (", .{frame_index});
+                try writer.print("((" ++ Step.step_counter ++ " == " ++ counters_name ++ "[{d}] - 1) ? (", .{frame_index});
             } else {
-                try writer.print("if(" ++ Step.step_counter ++ " == " ++ frames_name ++ "[{d}] - 1) {{", .{frame_index});
+                try writer.print("if(" ++ Step.step_counter ++ " == " ++ counters_name ++ "[{d}] - 1) {{", .{frame_index});
             }
             writing: for (function_snapshot.items) |scope| {
                 var it = scope.filtered.iterator();
@@ -396,7 +414,9 @@ pub fn finally(processor: *Processor) anyerror!void {
 }
 
 fn getOrCreateControls(processor: *Processor) !Processor.VarResult(Controls) {
-    return processor.controlVar(id, Controls, isProgramWide(processor), Controls{});
+    return processor.controlVar(id, Controls, true, Controls{
+        .allocator = processor.config.allocator,
+    });
 }
 
 fn getOrCreateResponses(processor: *Processor) !Processor.VarResult(Responses) {
@@ -417,11 +437,11 @@ pub fn instrument(
         const name = call.get(.identifier, tree).?.text(processor.config.source, tree);
         if (std.mem.eql(u8, name, Step.step_identifier)) {
             const step = try Step.extractStep(processor, call);
-            const cont = controls(processor).?;
+            const cont = controls(processor.config.program).?;
             if (cont.dump_steps.getIndex(step.id)) |frame_index|
             // variables read is requested at this step
             {
-                const resp = responses(processor).?;
+                const resp = responses(processor.config.program).?;
                 const scratch = try processor.scratchVar(id, Scratch, Scratch{});
                 // enumerate and dump scopes and variables
                 var function_snapshot = FunctionSnapshot.empty;
@@ -440,8 +460,10 @@ pub fn instrument(
                 }
 
                 try resp.dump.ensureTotalCapacity(processor.config.allocator, frame_index + 1);
+                if (resp.dump.items.len <= frame_index) resp.dump.items.len = frame_index + 1;
                 resp.dump.items[frame_index] = function_snapshot;
-                try scratch.value_ptr.steps.put(processor.config.allocator, @intCast(frame_index), node);
+                // map step ID to node ID
+                try scratch.value_ptr.steps.put(processor.config.allocator, step.id, node);
 
                 if (has_variables) {
                     context.instrumented = true;
@@ -562,5 +584,70 @@ pub fn setup(processor: *Processor) anyerror!void {
         },
     }
 
-    try processor.insertUniform(try processor.print("uniform uint " ++ frames_name ++ "[{d}];\n", .{c.value_ptr.max_frames}));
+    try processor.insertUniform(try processor.print("uniform uint " ++ counters_name ++ "[{d}];\n", .{c.value_ptr.max_frames}));
+}
+
+/// External API for retrieving currently captured scopes
+pub fn scopes(channels: *Processor.ProgramChannels, allocator: std.mem.Allocator, frame: debug.StackFrame.Id) ![]const debug.Scope {
+    const c = controls(channels) orelse return frontend.Error.NoInstrumentation;
+    const r = responses(channels) orelse return frontend.Error.NoInstrumentation;
+
+    const index = c.frameIndex(frame) orelse return &.{};
+
+    if (r.dump.items.len <= index) {
+        log.err("Could not find step dump index {d} for frame {}", .{ index, frame });
+        return &.{};
+    }
+
+    const snapshot = r.dump.items[index];
+
+    var result = std.ArrayListUnmanaged(debug.Scope).empty;
+    for (snapshot.items, 0..) |scope, scope_i| {
+        try result.append(allocator, .{ // TODO parent function scopes
+            .name = "Locals",
+            .presentationHint = .{ .locals = {} },
+            .expensive = !r.fit,
+            .namedVariables = scope.filtered.count(),
+            .variablesReference = .from(frame.second(), scope_i),
+        });
+    }
+
+    return result.toOwnedSlice(allocator);
+}
+
+pub fn variables(allocator: std.mem.Allocator, shader: frontend.Running.Locator, scope: debug.Scope.VariablesReference) ![]const debug.Variable {
+    const service = try shader.service();
+
+    const stage = service.Shaders.all.get(shader.stage()) orelse return frontend.Error.NoInstrumentation;
+    const state = &(stage.program.?.state orelse return frontend.Error.NoInstrumentation);
+
+    const c = controls(&state.channels) orelse return frontend.Error.NoInstrumentation;
+    const r = responses(&stage.program.?.state.?.channels) orelse return frontend.Error.NoInstrumentation;
+
+    service.user_action = true;
+
+    const index = c.dump_counters.getIndex(@intCast(scope.first())) orelse {
+        log.err("Could not find step counter dump frame index for scope {}", .{scope});
+        return &.{};
+    };
+
+    if (r.dump.items.len <= index) {
+        log.err("Could not find step dump index {d} for scope {}", .{ index, scope });
+        return &.{};
+    }
+
+    var result = std.ArrayListUnmanaged(debug.Variable).empty;
+    const snapshot = r.dump.items[index];
+    const s_scope = snapshot.items[scope.second()];
+
+    for (s_scope.filtered.keys(), s_scope.filtered.values()) |name, t| {
+        try result.append(allocator, .{
+            .name = name,
+            .type = try std.fmt.allocPrint(allocator, "{}", .{t}),
+            .value = "",
+            .variablesReference = 0,
+        });
+    }
+
+    return result.toOwnedSlice(allocator);
 }

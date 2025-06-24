@@ -91,6 +91,7 @@
                 "build",
                 "deshader",
                 "-DmemorySafety=15",
+                "-DsGLSLang",
                 "-freference-trace",
                 "--summary",
                 "none"
@@ -213,6 +214,7 @@
                 "examples",
                 "-Dotype=None",
                 "-Dllvm=false",
+                "-DsGLSLang",
                 "-Ddependencies=false",
                 "-fincremental",
                 "--watch",
@@ -230,6 +232,7 @@
                 "-freference-trace",
                 "-DlogInterception",
                 "-DmemorySafety=15",
+                "-DsGLSLang",
                 "-Ddependencies=false",
                 "--summary",
                 "none"

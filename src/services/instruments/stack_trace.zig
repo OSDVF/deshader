@@ -36,12 +36,12 @@ const storage_name = Processor.templates.prefix ++ "stack_trace";
 const cursor_name = storage_name ++ Processor.templates.cursor;
 
 pub const default_max_entries = 32;
-/// List of global step numbers
-pub const Trace = []align(1) Step.T;
+/// List of encoded pairs of global step numbers and counter values
+pub const Trace = []align(1) debug.StackFrame.Id;
 
 pub fn deinitStage(stage: *decls.types.Stage) anyerror!void {
     const s = frontend.Shader.Stage.fromOpaque(stage);
-    if (s.state) |state| if (theTrace(&state.channels)) |trace| {
+    if (s.state) |state| if (traceResponse(&state.channels)) |trace| {
         s.allocator.destroy(trace);
     };
 }
@@ -51,7 +51,7 @@ pub fn maxEntries(channels: *Processor.StageChannels, allocator: std.mem.Allocat
     return @ptrCast((try channels.controls.getOrPutValue(allocator, id, @ptrFromInt(default_max_entries))).value_ptr);
 }
 
-pub fn theTrace(channels: *Processor.StageChannels) ?*Trace {
+pub fn traceResponse(channels: *Processor.StageChannels) ?*Trace {
     return channels.getResponse(*Trace, id);
 }
 
@@ -103,20 +103,20 @@ pub fn stackTrace(allocator: std.mem.Allocator, args: debug.StackTraceArguments)
         // Find the currently executing step position
         const offset = try r.localStepOffset(step.id);
 
-        const trace: []align(1) const Step.T = blk: {
-            if (offset.part.stage.state) |state| if (theTrace(&state.channels)) |trace| break :blk trace.*;
-            break :blk &.{step.id};
+        const trace: []align(1) const debug.StackFrame.Id = blk: {
+            if (offset.part.stage.state) |state| if (traceResponse(&state.channels)) |trace| break :blk trace.*;
+            break :blk &.{debug.StackFrame.Id.from(step.id, step.counter)};
         };
 
         if (start_frame == 0)
             // add the current step (the inner-most frame)
-            try stepToFrame(allocator, service, offset, step.id, &result);
+            try stepToFrame(allocator, service, offset, step.toFrameId(), &result);
 
         const trace_start_frame = @max(start_frame, 1) - 1; // trace is offset by 1
         if (trace.len > trace_start_frame) {
-            for (trace[trace_start_frame..@min(trace_start_frame + levels, trace.len)]) |global_id| {
-                if (global_id >= offset.offset)
-                    try stepToFrame(allocator, service, offset, global_id, &result);
+            for (trace[trace_start_frame..@min(trace_start_frame + levels, trace.len)]) |frame| {
+                if (frame.first() >= offset.offset)
+                    try stepToFrame(allocator, service, offset, frame, &result);
             }
         }
 
@@ -138,16 +138,16 @@ fn stepToFrame(
     allocator: std.mem.Allocator,
     service: *frontend,
     offset: Step.StepOffset,
-    global_id: Step.T,
+    step: debug.StackFrame.Id,
     result: *std.ArrayListUnmanaged(debug.StackFrame),
 ) !void {
     const steps = offset.part.possible_steps orelse return error.NoInstrumentation;
 
-    const step_point = steps.get(global_id - offset.offset); //TODO across SourcePart boundaries
+    const step_point = steps.get(step.first() - offset.offset); //TODO across SourcePart boundaries
     const tree = (try offset.part.parseTree()).*;
     const func = Processor.findIndirectParent(tree, step_point.node, std.EnumSet(analyzer.parse.Tag).initOne(.function_declaration));
     try result.append(allocator, debug.StackFrame{
-        .id = global_id,
+        .id = step,
         .line = step_point.pos.line,
         .column = step_point.pos.character,
         .endColumn = if (step_point.wrap_next > 0) step_point.pos.character + step_point.wrap_next else null,
@@ -247,14 +247,14 @@ pub fn instrument(
                         if (is_void)
                             try processor.print(
                                 ",(" ++ Step.local_was_hit ++ "&& {s} == (" ++ Processor.templates.linear_thread_id ++ "+1)) ? " //
-                                ++ storage_name ++ "[" ++ cursor_name ++ "++]={d} : " ++ cursor_name ++ ")\n",
-                                .{ PivotThread.selector(processor.config.stage_type), step_id },
+                                ++ storage_name ++ "[" ++ cursor_name ++ "++]=({d} + " ++ Step.step_counter ++ ") : " ++ cursor_name ++ ")\n",
+                                .{ PivotThread.selector(processor.config.stage_type), step_id * 10000 },
                             )
                         else
                             try processor.print("," ++ Step.local_was_hit ++ "&& {s} == (" ++ Processor.templates.linear_thread_id ++ "+1) ? " //
-                            ++ storage_name ++ "[" ++ cursor_name ++ "++]={d} : " ++ cursor_name ++ "," ++
+                            ++ storage_name ++ "[" ++ cursor_name ++ "++]=({d} + " ++ Step.step_counter ++ ") : " ++ cursor_name ++ "," ++
                                 Processor.templates.temp ++ "{x:8})\n" //return result from the temporary variable
-                            , .{ PivotThread.selector(processor.config.stage_type), step_id, rand }),
+                            , .{ PivotThread.selector(processor.config.stage_type), step_id * 10000, rand }),
                         call_span.end,
                         0,
                     );
