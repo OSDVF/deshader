@@ -19,6 +19,7 @@ const std = @import("std");
 const analyzer = @import("glsl_analyzer");
 const log = @import("common").log;
 const decls = @import("../../declarations.zig");
+const frontend = @import("../frontend.zig");
 const PivotThread = @import("pivot_thread.zig");
 const Processor = @import("../processor.zig");
 const sema = @import("../sema.zig");
@@ -317,6 +318,18 @@ fn writeVariable(
         },
     }
     return true;
+}
+
+pub fn deinitStage(stage: *decls.types.Stage) anyerror!void {
+    const s = frontend.Shader.Stage.fromOpaque(stage);
+    if (s.state) |state| {
+        if (state.channels.getControl(*Controls, id)) |c| {
+            s.allocator.destroy(c);
+        }
+        if (state.channels.getResponse(*Responses, id)) |r| {
+            s.allocator.destroy(r);
+        }
+    }
 }
 
 /// Process the scopes recorded in `instrument()` buttom-up and write the variables to the debug output channel

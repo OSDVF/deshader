@@ -1,11 +1,20 @@
+const builtin = @import("builtin");
 const std = @import("std");
 const log = @import("log.zig").DeshaderLog;
 
-pub fn Bus(comptime Event: type, comptime Async: bool) type {
+/// Event bus / Event queue.
+///
+/// When `Async` is true, events are queued will wait to be processed by `processQueue`.
+/// Otherwise, events are processed immediately by all listeners.
+pub fn EventDispatcher(comptime Event: type, comptime Async: bool) type {
     return struct {
         allocator: std.mem.Allocator,
         listeners: std.ArrayListUnmanaged(struct { listener: *const GenericListener, context: ?*anyopaque }) = .empty,
-        queue: if (Async) std.ArrayListUnmanaged(struct { event: Event, arena: std.heap.ArenaAllocator }) else void = if (Async) .empty,
+        queue: if (Async) std.ArrayListUnmanaged(struct {
+            event: Event,
+            arena: std.heap.ArenaAllocator,
+            from: if (builtin.mode == .Debug) ?*std.builtin.StackTrace else void,
+        }) else void = if (Async) .empty,
 
         const Self = @This();
         pub const GenericListener = Listener(?*anyopaque);
@@ -21,7 +30,7 @@ pub fn Bus(comptime Event: type, comptime Async: bool) type {
             );
         }
 
-        /// Usable only for sync buses
+        /// Usable only for sync buses.
         pub fn dispatch(self: *Self, event: Event) !void {
             var arena = std.heap.ArenaAllocator.init(self.allocator);
             defer arena.deinit();
@@ -42,13 +51,16 @@ pub fn Bus(comptime Event: type, comptime Async: bool) type {
             }
         }
 
-        /// Usable only by async buses
-        /// The arena will be freed after the queue is emptied
+        /// Usable only by async buses.
+        /// The arena will be freed after the queue is emptied.
         pub fn dispatchAsync(self: *Self, event: Event, arena: std.heap.ArenaAllocator) !void {
-            try self.queue.append(self.allocator, .{ .event = event, .arena = arena });
+            try self.queue.append(
+                self.allocator,
+                .{ .event = event, .arena = arena, .from = if (builtin.mode == .Debug) @errorReturnTrace() else null },
+            );
         }
 
-        /// Usable only by async buses
+        /// Usable only by async buses.
         pub fn processQueue(self: *Self) !void {
             while (self.queue.popOrNull()) |event| {
                 defer event.arena.deinit();
@@ -58,18 +70,38 @@ pub fn Bus(comptime Event: type, comptime Async: bool) type {
             }
         }
 
-        /// Usable only by async buses
+        /// Inform all listeners about the queued events.
+        /// Usable only by async buses.
         pub fn processQueueNoThrow(self: *Self) void {
             for (self.queue.items) |*queued| {
                 defer queued.arena.deinit();
                 for (self.listeners.items) |listener| {
                     log.debug("Processing event {} with context {x}", .{ queued.event, @intFromPtr(listener.context) });
                     listener.listener(listener.context, queued.event, queued.arena.allocator()) catch |err| {
-                        log.err("Error dispatching async listener {}: {}\n", .{ queued, err });
+                        log.err("Error dispatching async listener {}: {}\n", .{ queued.event, err });
                     };
                 }
             }
             self.queue.clearAndFree(self.allocator);
+        }
+
+        /// Processes one event from the queue and returns it.
+        /// If there are no events in the queue, returns null.
+        ///
+        /// Usable only by async buses.
+        pub fn processOne(self: *@This()) ?Event {
+            var queued = self.queue.pop();
+            if (queued) |*q| {
+                defer q.arena.deinit();
+                for (self.listeners.items) |listener| {
+                    log.debug("Processing event {} with context {x}", .{ q.event, @intFromPtr(listener.context) });
+                    listener.listener(listener.context, q.event, q.arena.allocator()) catch |err| {
+                        log.err("Error dispatching async listener {}: {}\n", .{ q.event, err });
+                    };
+                }
+                return q.event;
+            }
+            return null;
         }
 
         pub fn init(allocator: std.mem.Allocator) @This() {

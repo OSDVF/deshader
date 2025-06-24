@@ -30,7 +30,7 @@ const builtin = @import("builtin");
 const gl = @import("gl");
 const options = @import("options");
 const decls = @import("../declarations.zig");
-const frontend = @import("../services/shaders.zig");
+const frontend = @import("../services/frontend.zig");
 const Processor = @import("../services/processor.zig");
 const gl_instruments = @import("gl_instruments.zig");
 const common = @import("common");
@@ -52,10 +52,14 @@ const BufferType = enum(gl.@"enum") {
     Uniform = gl.UNIFORM_BUFFER,
 };
 
-/// Managed per-context state. Stores descriptive information which cannot be directly queried from OpenGL.
+/// Managed per-context state & Instrumentation Backend state. Initialized in `makeCurrent`.
+/// Stores descriptive information that cannot be directly queried from OpenGL.
 const ContextState = struct {
-    // SAFETY: assigned after the context is created
-    proc_table: gl.ProcTable = undefined,
+    /// Suspend the drawing thread after the next event processing cycle.
+    suspend_drawing: bool = false,
+    /// Events that will be sent to the Command System.
+    events: common.EventDispatcher(commands.Event, true),
+
     gl: loaders.GlBackend, // TODO: encapsulate the whole gl.zig into a backend-specific service
     queries: extern struct {
         primitives: gl.uint = 0, // GL_PRIMITIVES_GENERATED​​
@@ -66,17 +70,6 @@ const ContextState = struct {
 
     // memory for used indexed buffer binding indexed. OpenGL does not provide a standard way to query them.
     indexed_buffer_bindings: std.EnumMap(BufferType, usize) = .{},
-    /// Maps buffer textures to the underlying buffer refs
-    tex_buffers: std.AutoHashMapUnmanaged(gl.uint, gl.uint) = .empty,
-    tex_target: std.AutoHashMapUnmanaged(gl.uint, gl.@"enum") = .empty,
-    search_paths: std.AutoHashMapUnmanaged(frontend.Shader.Stage.Ref, []String) = .empty,
-
-    replacement_attachment_textures: [32]gl.uint = [_]gl.uint{0} ** 32,
-    /// Readback buffers for supplying contents defined by `OutputStorage`s to `InstrumentClient`s
-    readbacks: std.AutoArrayHashMapUnmanaged(decls.instrumentation.ReadbackId, decls.instrumentation.Readback) = .empty,
-    /// Maps the backing readback storages to the IDs of their descriptors (`instrumentation.Readback`) - used for reusing readbacks across
-    /// re-instrumentation.
-    readbacks_cache: std.AutoArrayHashMapUnmanaged(decls.types.PlatformRef, decls.instrumentation.ReadbackId) = .empty,
     /// Platform limits
     max: struct {
         attachments: gl.uint = 0,
@@ -90,6 +83,32 @@ const ContextState = struct {
             interleaved_components: gl.int = 0,
         } = .{},
     } = .{},
+    // SAFETY: assigned after the context is created
+    proc_table: gl.ProcTable = undefined,
+
+    replacement_attachment_textures: [32]gl.uint = [_]gl.uint{0} ** 32,
+    /// Readback buffers for supplying contents defined by `OutputStorage`s to `InstrumentClient`s
+    readbacks: std.AutoArrayHashMapUnmanaged(decls.instrumentation.ReadbackId, decls.instrumentation.Readback) = .empty,
+    /// Maps the backing readback storages to the IDs of their descriptors (`instrumentation.Readback`) - used for reusing readbacks across
+    /// re-instrumentation.
+    readbacks_cache: std.AutoArrayHashMapUnmanaged(decls.types.PlatformRef, decls.instrumentation.ReadbackId) = .empty,
+    search_paths: std.AutoHashMapUnmanaged(frontend.Shader.Stage.Ref, []String) = .empty,
+    /// Maps buffer textures to the underlying buffer refs
+    tex_buffers: std.AutoHashMapUnmanaged(gl.uint, gl.uint) = .empty,
+    tex_target: std.AutoHashMapUnmanaged(gl.uint, gl.@"enum") = .empty,
+
+    /// Queues the event to be sent to the Command System.
+    pub fn addEvent(self: *@This(), event: commands.Event) !void {
+        const arena = std.heap.ArenaAllocator.init(common.allocator);
+        try self.events.dispatchAsync(event, arena);
+    }
+
+    /// Queues the event to be sent to the Command System and schedules the drawing thread to be suspended after the next event processing cycle.
+    /// The drawing thread will be resumed when `commands.unPause` is called.
+    pub fn eventBreak(self: *@This(), event: commands.Event) !void {
+        try self.addEvent(event);
+        self.suspend_drawing = true;
+    }
 
     fn getCachedReadback(self: *@This(), key: decls.types.PlatformRef) ?*decls.instrumentation.Readback {
         return self.readbacks.getPtr(self.readbacks_cache.get(key).?);
@@ -143,6 +162,8 @@ const ContextState = struct {
     }
 
     fn deinit(s: *@This()) void {
+        s.events.deinit();
+
         var sit = s.search_paths.valueIterator();
         while (sit.next()) |val| {
             for (val.*) |v| {
@@ -183,6 +204,20 @@ const ContextState = struct {
             gl.DeleteTextures(1, (&r)[0..1]);
         }
     }
+
+    /// For each event, all listeners will be notified and then the event will be send to the Command System.
+    /// Then if `suspend_drawing` is true, the current thread will be suspended until `commands.unPause()` is called.
+    fn processEvents(self: *@This()) void {
+        while (if (self.events.queue.items.len > 1 or !self.suspend_drawing) self.events.processOne() else null) |event| {
+            commands.instance.?.sendEvent(event) catch |err|
+                log.err("Error sending event {}: {}", .{ event, err });
+        }
+
+        if (self.suspend_drawing) if (self.events.processOne()) |event| {
+            commands.instance.?.eventBreak(event, waiterServe) catch |err|
+                log.err("Error breaking on event {}: {}", .{ event, err });
+        };
+    }
 };
 
 const Request = enum { BorrowContext };
@@ -191,7 +226,7 @@ const Response = enum { ContextFree };
 /// API-backend wide state of instrumentation for all contexts. Indexed by the GL context address.
 var state: std.HashMapUnmanaged(*const frontend.BackendContext, ContextState, common.AddressContext(*const frontend.BackendContext), 80) = .empty;
 var waiter = common.Waiter(Request, Response){};
-/// The initial value is usefor for comparing agains a different thread's service/context
+/// The initial value is useful for comparing agains a different thread's service/context
 const no_service: *frontend = @constCast(@alignCast(@ptrCast(&null)));
 /// The global service instance which belongs to currently selected context.
 // SAFETY: assigned after a context is selected.
@@ -307,9 +342,8 @@ const Snapshot = struct {
         buffers: ObjectCache,
         renderbuffers: ObjectCache,
 
-        pub fn capture(program: *const frontend.Shader.Program, draw_buffers: *const [32]gl.uint) !@This() {
+        pub fn capture(c_state: *ContextState, program: *const frontend.Shader.Program, draw_buffers: *const [32]gl.uint) !@This() {
             const program_ref = program.ref.cast(gl.uint);
-            const c_state = state.getPtr(current.context) orelse return error.NoState;
 
             var buffers = ObjectCache.empty;
             var renderbuffers = ObjectCache.empty;
@@ -660,7 +694,7 @@ const Snapshot = struct {
             };
         }
 
-        pub fn restore(self: *const @This()) !void {
+        pub fn restore(self: *const @This(), c_state: *ContextState) !void {
             // buffers
             {
                 var it = self.buffers.iterator();
@@ -676,7 +710,6 @@ const Snapshot = struct {
                 }
             }
             // textures
-            const c_state = state.getPtr(current.context) orelse return error.NoState;
             {
                 var it = self.textures.iterator();
                 while (it.next()) |texture| {
@@ -912,7 +945,7 @@ const Snapshot = struct {
         }
     }
 
-    fn capture(program: *const frontend.Shader.Program) !@This() {
+    fn capture(c_state: *ContextState, program: *const frontend.Shader.Program) !@This() {
         //
         // Other configurations
         //
@@ -975,7 +1008,7 @@ const Snapshot = struct {
             .pack = getGlParams(Pack, "PACK_"),
             .unpack = getGlParams(Pack, "UNPACK_"),
 
-            .memory = try Memory.capture(program, &draw_buffers),
+            .memory = try Memory.capture(c_state, program, &draw_buffers),
             //
             // Bindings
             //
@@ -1003,8 +1036,8 @@ const Snapshot = struct {
     }
 
     /// Restores the state of the backend to the state it was at the time of `Snapshot.capture`.
-    fn restore(snapshot: *const Snapshot) !void {
-        try snapshot.memory.restore();
+    fn restore(snapshot: *const Snapshot, c_state: *ContextState) !void {
+        try snapshot.memory.restore(c_state);
 
         gl.DrawBuffers(@intCast(snapshot.draw_buffers_len), &snapshot.draw_buffers);
         gl.ReadBuffer(snapshot.read_fbo);
@@ -1105,7 +1138,8 @@ fn dispatchDebugImpl(
     d_args: anytype,
     comptime xfb: bool,
 ) !void {
-    var snapshot = try Snapshot.capture(program);
+    const c_state = state.getPtr(current.context).?;
+    var snapshot = try Snapshot.capture(c_state, program);
     defer snapshot.deinit();
     while (true) {
         current.user_action = false;
@@ -1127,9 +1161,10 @@ fn dispatchDebugImpl(
         }
 
         try processOutput(instrumentation, platform);
+        c_state.processEvents();
 
         if (current.user_action) {
-            try snapshot.restore();
+            try snapshot.restore(c_state);
         } else {
             break;
         }
@@ -1146,7 +1181,6 @@ fn dispatchDebugImpl(
         }
     }
     // clear the readback buffers with "zero" flag
-    const c_state = state.getPtr(current.context).?;
     for (program.stages.values()) |stage| {
         if (stage.state) |st| for (st.channels.out.keys(), st.channels.out.values()) |key, channel| {
             if (channel.zero and channel.location == .buffer) if (c_state.readbacks.getPtr(key)) |rb| {
@@ -1154,7 +1188,7 @@ fn dispatchDebugImpl(
             };
         };
     }
-    try snapshot.restore();
+    try snapshot.restore(c_state);
 
     // Run the original draw/compute function without the instrumentation
     @call(.auto, dispatch_func, d_args);
@@ -1842,12 +1876,10 @@ fn getContextParams(program: *frontend.Shader.Program) !frontend.Shader.Program.
     };
 }
 
-/// Suspends the thread that calls this function and sends `event` to the Command System.
-/// Waits for `commands.unPause` call.
-pub fn eventBreak(event: commands.Event) !void { // TODO defer to the end of the debugging loop
-    if (commands.instance) |comm| {
-        try comm.eventBreak(event, waiterServe);
-    } else log.debug("No commands server instance", .{});
+/// Queues an event to be send to the Command System. The drawing will be paused after the event is sent.
+pub fn eventBreak(event: commands.Event) !void {
+    const c_state = state.getPtr(current.context).?;
+    return c_state.eventBreak(event);
 }
 
 fn beginQueries() void {
@@ -1925,7 +1957,7 @@ fn firstOrEmpty(t: anytype) FirstOrEmptyTuple(@TypeOf(t)) {
 fn beginFrame() bool {
     waiterServe();
 
-    current.bus.processQueueNoThrow();
+    current.events.processQueueNoThrow();
     return current.checkDebuggingOrRevert();
 }
 
@@ -4047,6 +4079,7 @@ pub fn makeCurrent(comptime api: anytype, params: anytype, c: ?*const anyopaque)
         } else {
             // Initialize per-context variables
             c_state.* = .{
+                .events = .init(common.allocator),
                 .gl = gl_backend,
             };
 
@@ -4112,7 +4145,7 @@ pub fn makeCurrent(comptime api: anytype, params: anytype, c: ?*const anyopaque)
             }
 
             try contextInvalidatedEvent();
-            try current.bus.addListener(null, &tagEvent);
+            try current.events.addListener(null, &tagEvent);
 
             // Register all instruments
             // TODO specify Instrument external API

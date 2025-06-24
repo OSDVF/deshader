@@ -25,7 +25,7 @@ const log = common.log;
 const commands = @import("commands.zig");
 const debug = @import("services/debug.zig");
 const backends = @import("backends.zig");
-const frontend = @import("services/shaders.zig");
+const frontend = @import("services/frontend.zig");
 const declarations = @import("declarations.zig");
 
 const loaders = @import("backends/loaders.zig");

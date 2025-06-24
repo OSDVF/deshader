@@ -26,14 +26,16 @@ const DeshaderLog = common.log;
 const options = @import("options");
 const storage = @import("services/storage.zig");
 const dap = @import("services/debug.zig");
-const frontend = @import("services/shaders.zig");
+const frontend = @import("services/frontend.zig");
 const instruments = @import("services/instruments.zig");
 
 const String = []const u8;
 const CString = [*:0]const u8;
 const logParsing = false;
 
+/// Global Deshader user settings
 pub const setting_vars = struct {
+    pub var forceSupport: bool = false;
     pub var logIntoResponses = false;
     /// Insert #pragma debug directive into each instrumented shader
     pub var pragmaDebug: bool = false;
@@ -41,7 +43,8 @@ pub const setting_vars = struct {
     /// Are shader parts automatically merged in glShaderSource? (so they will all belong to the same tag)
     pub var singleChunkShader: bool = true;
     pub var stackTraces: bool = false;
-    pub var forceSupport: bool = false;
+    /// Unpause the debugging loop after all clients disconnect
+    pub var unpauseAfterDisconnect: bool = true;
 };
 
 pub const MutliListener = @This();
@@ -605,7 +608,7 @@ const WSHandler = struct {
     }
 
     pub fn clientClose(self: *@This(), _: []u8) !void {
-        if (self.context.ws.items.len <= 1) {
+        if (self.context.ws.items.len <= 1 and setting_vars.unpauseAfterDisconnect) {
             DeshaderLog.info("Unpausing shaders, because the last websocket connection was closed", .{});
             self.context.do_resume = true;
         }
@@ -643,7 +646,6 @@ pub const Event = union(enum) {
         shader: usize,
     },
     stopOnBreakpoint: struct {
-        ids: []usize,
         shader: usize,
     },
     stopOnDataBreakpoint: usize,
@@ -1157,16 +1159,10 @@ pub const commands = struct {
     pub fn stackTrace(args: ?ArgumentsMap) !String {
         // Get program and shader ref
         const in_params = try parseArgs(dap.StackTraceArguments, args);
-        if (instance.?.paused) {
-            // update the trace from the paused shader
-            const locator = frontend.Running.Locator.parse(in_params.value.threadId);
-            const service = try locator.service();
-            service.user_action = true;
-
-            instance.?.unPause(); // don't worry, it will pause again at the same location.
-            // TODO defer events at the end of frame
-        }
         const trace = try instruments.StackTrace.stackTrace(common.allocator, in_params.value);
+        if (instance.?.paused and trace.totalFrames == null) {
+            instance.?.unPause(); // don't worry, it will pause again at the same location.
+        }
         defer {
             for (trace.stackFrames) |fr| {
                 common.allocator.free(fr.path);

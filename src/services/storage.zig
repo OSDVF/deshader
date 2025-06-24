@@ -65,13 +65,13 @@ pub fn Storage(comptime Stored: type, comptime Nested: type, comptime Container:
         all: RefMap = .empty,
         allocator: std.mem.Allocator,
         pool: if (Stored == void) void else std.heap.MemoryPool(StoredOrContainer), // for storing all the Stored objects
-        bus: common.Bus(StoredTag.Event, false),
-        nested_bus: if (Nested != void) *common.Bus(Tag(Nested).Event, false) else void,
+        bus: common.EventDispatcher(StoredTag.Event, false),
+        nested_bus: if (Nested != void) *common.EventDispatcher(Tag(Nested).Event, false) else void,
 
-        pub fn init(alloc: std.mem.Allocator, nested_bus: if (Nested == void) void else *common.Bus(Tag(Nested).Event, false)) @This() {
+        pub fn init(alloc: std.mem.Allocator, nested_bus: if (Nested == void) void else *common.EventDispatcher(Tag(Nested).Event, false)) @This() {
             return @This(){
                 .allocator = alloc,
-                .bus = common.Bus(StoredTag.Event, false).init(alloc),
+                .bus = common.EventDispatcher(StoredTag.Event, false).init(alloc),
                 .nested_bus = nested_bus,
                 .tagged_root = StoredDir{
                     .allocator = alloc,

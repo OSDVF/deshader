@@ -26,14 +26,14 @@ const std = @import("std");
 const builtin = @import("builtin");
 const analyzer = @import("glsl_analyzer");
 const common = @import("common");
-const log = common.log;
 const decls = @import("../declarations.zig");
-const shaders = @import("shaders.zig");
+const frontend = @import("frontend.zig");
+const log = common.log;
 const sema = @import("sema.zig");
 
 const String = []const u8;
 const ZString = [:0]const u8;
-// TODO this sould be a hashmap keyed by NodeIds
+// TODO this sould be a hashmap keyed by NodeIds, also with tracking of source variables
 const CompoundResult = sema.Symbol.Content;
 
 pub const NodeId = u32;
@@ -166,7 +166,7 @@ pub const Instrument = struct {
         result: ?*const decls.instrumentation.Expression,
         context: *TraverseContext,
     ) anyerror!void,
-    preprocess: ?*const fn (processor: *Processor, source_parts: []*shaders.Shader.SourcePart, result: *std.ArrayListUnmanaged(u8)) anyerror!void,
+    preprocess: ?*const fn (processor: *Processor, source_parts: []*frontend.Shader.SourcePart, result: *std.ArrayListUnmanaged(u8)) anyerror!void,
     /// Called when a new instrumentation is created for a program that has been already instrumented
     renewProgram: ?*const fn (state: *decls.instrumentation.Program) anyerror!void,
     /// Called when a new instrumentation is created for a stage that has been already instrumented
@@ -177,7 +177,7 @@ pub const Instrument = struct {
 };
 
 // TODO create Channels mixin
-/// Physically are the channels always stored in one of program's stage's `Channels` and thes maps inside this struct contains references only.
+/// Physically are the channels always stored in one of program's stage's `StageChannels` and thes maps inside this struct contains references only.
 pub const ProgramChannels = struct {
     out: std.AutoArrayHashMapUnmanaged(u64, *Processor.OutputStorage) = .empty,
     controls: std.AutoArrayHashMapUnmanaged(u64, *anyopaque) = .empty,
@@ -209,9 +209,9 @@ pub const StageChannels = struct {
     /// Filled with storages created by the individual instruments
     /// Do not access this from instruments directly. Use `Processor.outChannel` instead.
     out: std.AutoArrayHashMapUnmanaged(u64, *OutputStorage) = .empty,
-    /// Filled with control variables created by the individual instruments (e.g. desired step)
+    /// Filled with control variables created by the individual instruments (e.g. desired step). Will survive re-instrumentation.
     controls: std.AutoArrayHashMapUnmanaged(u64, *anyopaque) = .empty,
-    /// Provided for storing `result` variables from the platform backend instrument clients (e.g. reached step)
+    /// Provided for storing `result` variables from the platform backend instrument clients (e.g. reached step). Will survive re-instrumentation.
     responses: std.AutoArrayHashMapUnmanaged(u64, *anyopaque) = .empty,
 
     diagnostics: std.ArrayListUnmanaged(struct {
@@ -224,6 +224,7 @@ pub const StageChannels = struct {
             allocator.destroy(v);
         }
         self.out.deinit(allocator);
+        self.responses.deinit(allocator);
         self.controls.deinit(allocator);
         for (self.diagnostics.items) |d| {
             if (d.free)

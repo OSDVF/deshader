@@ -137,7 +137,7 @@ Shaders: Shader.Stage.StorageT,
 Programs: Shader.Program.StorageT,
 allocator: std.mem.Allocator,
 /// Async event queue. Should be processed by the drawing thread.
-bus: common.Bus(ResourceLocator.TagEvent, true),
+events: common.EventDispatcher(ResourceLocator.TagEvent, true),
 instruments_any: std.ArrayListUnmanaged(Processor.Instrument) = .empty,
 instruments_scoped: std.ArrayListUnmanaged(Processor.Instrument) = .empty,
 instrument_clients: std.ArrayListUnmanaged(declarations.instrumentation.InstrumentClient) = .empty,
@@ -171,7 +171,7 @@ pub fn deinit(service: *@This()) void {
     service.instruments_scoped.deinit(service.allocator);
     service.instrument_clients.deinit(service.allocator);
 
-    service.bus.deinit();
+    service.events.deinit();
     service.Programs.deinit(.{service.allocator});
     service.Shaders.deinit(.{});
     service.physical_to_virtual.deinit();
@@ -220,7 +220,7 @@ pub fn getOrAddService(context: *const BackendContext, allocator: std.mem.Alloca
 
     new.* = Service{
         .allocator = allocator,
-        .bus = common.Bus(ResourceLocator.TagEvent, true).init(allocator),
+        .events = common.EventDispatcher(ResourceLocator.TagEvent, true).init(allocator),
         .context = context,
         .name = name,
         .physical_to_virtual = ArrayBufMap(VirtualDir.Set).init(allocator),
@@ -250,7 +250,7 @@ pub fn addInstrumentClient(self: *Service, i: declarations.instrumentation.Instr
 fn programTagEvent(self: *Service, event: Shader.Program.StorageT.StoredTag.Event, _: std.mem.Allocator) anyerror!void {
     var arena = std.heap.ArenaAllocator.init(self.allocator);
     const name = try std.fmt.allocPrint(arena.allocator(), "{}", .{event.tag});
-    try self.bus.dispatchAsync(ResourceLocator.TagEvent{
+    try self.events.dispatchAsync(ResourceLocator.TagEvent{
         .action = event.action,
         .locator = ResourceLocator{ .programs = storage.Locator(Shader.Program).Nesting(Shader.SourcePart){
             .name = .{
@@ -270,7 +270,7 @@ fn shaderTagEvent(
 ) anyerror!void {
     var arena = std.heap.ArenaAllocator.init(self.allocator);
     const name = try std.fmt.allocPrint(arena.allocator(), "{}", .{event.tag});
-    try self.bus.dispatchAsync(ResourceLocator.TagEvent{
+    try self.events.dispatchAsync(ResourceLocator.TagEvent{
         .action = event.action,
         .locator = ResourceLocator{ .sources = storage.Locator(Shader.SourcePart){
             .name = .{

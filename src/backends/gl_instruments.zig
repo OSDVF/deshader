@@ -19,7 +19,7 @@ const std = @import("std");
 
 const backend = @import("gl.zig");
 const decls = @import("../declarations/instrumentation.zig");
-const frontend = @import("../services/shaders.zig");
+const frontend = @import("../services/frontend.zig");
 const gl = @import("gl");
 const instruments = @import("../services/instruments.zig");
 const log = @import("common").log;
@@ -132,10 +132,11 @@ pub const Step = struct {
                         log.err("No stage reached", .{});
                         return;
                     });
-                    try backend.eventBreak(.{ .stopOnBreakpoint = .{
-                        .ids = bp_hit_ids.keys(),
-                        .shader = running.impl,
-                    } });
+                    try backend.eventBreak(.{
+                        .stopOnBreakpoint = .{
+                            .shader = running.impl, // TODO send hit ids with some smart way to free them after sending
+                        },
+                    });
                 } else if (reached_local) |reached_step| { // There was no breakpoint at this step, so the event is "stepping"
                     const running = try frontend.Running.Locator.from(service, reached_stage.?);
                     try backend.eventBreak(.{ .stop = .{

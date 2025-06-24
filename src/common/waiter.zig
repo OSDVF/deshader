@@ -1,7 +1,7 @@
 const std = @import("std");
 const builtin = @import("builtin");
 const DEBUG = builtin.mode == .Debug;
-// Provider:
+// Waiter:
 //
 //                v---<-----<------O
 // |-> idle -> drawing -> paused ->|
@@ -11,7 +11,7 @@ const DEBUG = builtin.mode == .Debug;
 /// An agent that waits for a value to be requested, orders it from the producer (which waits when there are no requests),
 ///  and returns it to the requester.
 ///
-/// `T` should be an union of all possible message outputs
+/// `Response` should be a union of all possible message outputs.
 pub fn Waiter(comptime Request: type, comptime Response: type) type {
     return struct {
         eaten: std.Thread.Condition = .{},
