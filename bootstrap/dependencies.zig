@@ -23,7 +23,7 @@ step: std.Build.Step,
 target: std.Target,
 sub_steps: std.ArrayList(SubStep),
 no_fail: bool = false,
-env_map: *std.process.EnvMap,
+env_map: *std.process.Environ.Map,
 done: bool = false,
 
 const SubStep = struct {
@@ -49,9 +49,9 @@ const SubStep = struct {
     }
 };
 
-pub fn init(b: *std.Build, name: String, target: std.Target, env: std.process.EnvMap) !@This() {
-    const env_copy = try b.allocator.create(std.process.EnvMap);
-    env_copy.* = std.process.EnvMap.init(b.allocator);
+pub fn init(b: *std.Build, name: String, target: std.Target, env: std.process.Environ.Map) !@This() {
+    const env_copy = try b.allocator.create(std.process.Environ.Map);
+    env_copy.* = std.process.Environ.Map.init(b.allocator);
     var it = env.iterator();
     while (it.next()) |entry| {
         try env_copy.put(entry.key_ptr.*, entry.value_ptr.*);
@@ -67,31 +67,22 @@ pub fn init(b: *std.Build, name: String, target: std.Target, env: std.process.En
                 .id = .custom,
             },
         ),
-        .sub_steps = std.ArrayList(SubStep).init(b.allocator),
+        .sub_steps = .empty,
     };
 }
 
-pub fn initSubprocess(self: *@This(), argv: []const String, cwd: ?String) !std.process.Child {
+pub fn initSubprocess(self: *@This(), argv: []const String, cwd: ?String) !std.process.SpawnOptions {
     return .{
         // SAFETY: available after spawn
-        .id = undefined,
-        .allocator = self.step.owner.allocator,
         .argv = argv,
-        .cwd = cwd,
-        .env_map = self.env_map,
-        // SAFETY: available after spawn
-        .thread_handle = undefined,
-        .err_pipe = if (builtin.os.tag == .windows) {} else null,
-        .term = null,
+        .cwd = if (cwd) |c| .{ .path = c } else .inherit,
+        .environ_map = self.env_map,
         .uid = if (builtin.os.tag == .windows or builtin.os.tag == .wasi) {} else null,
         .gid = if (builtin.os.tag == .windows or builtin.os.tag == .wasi) {} else null,
         .pgid = if (builtin.os.tag == .windows or builtin.os.tag == .wasi) {} else null,
-        .stdin = null,
-        .stdout = null,
-        .stderr = null,
-        .stdin_behavior = .Ignore,
-        .stdout_behavior = .Inherit,
-        .stderr_behavior = .Inherit,
+        .stdin = .ignore,
+        .stdout = .inherit,
+        .stderr = .inherit,
         .expand_arg0 = .no_expand,
     };
 }
@@ -119,7 +110,7 @@ pub fn doAll(step: *std.Build.Step, options: std.Build.Step.MakeOptions) anyerro
         defer node.end();
 
         try self.doSubSteps(self.sub_steps.items, node);
-        defer self.sub_steps.deinit();
+        defer self.sub_steps.deinit(self.step.owner.allocator);
     }
 }
 
@@ -146,7 +137,7 @@ pub fn editor(self: *@This()) !void {
     // Init
     const deshaderVsCodeExt = "editor/deshader-vscode";
     const compile_verb = if (self.step.owner.release_mode == .off) "compile-dev" else "compile-prod";
-    try self.sub_steps.append(.{
+    try self.sub_steps.append(self.step.owner.allocator, .{
         .name = "Installing node.js dependencies by Bun for deshader-vscode",
         .args = try self.step.owner.allocator.dupe(String, &.{ "bun", "install", "--frozen-lockfile" }),
         .cwd = deshaderVsCodeExt,
@@ -158,7 +149,7 @@ pub fn editor(self: *@This()) !void {
             },
         }),
     });
-    try self.sub_steps.append(.{
+    try self.sub_steps.append(self.step.owner.allocator, .{
         .name = "Installing node.js dependencies by Bun for editor",
         .args = try self.step.owner.allocator.dupe(String, &.{ "bun", "install", "--frozen-lockfile", "--production" }),
         .cwd = "editor",
@@ -179,14 +170,14 @@ pub fn vcpkg(self: *@This(), triplet: String) !void {
             fn create(step2: *std.Build.Step, _: std.Progress.Node, dir: ?String) anyerror!void {
                 const debug = step2.owner.release_mode == .off;
                 std.log.info("Renaming VCPKG artifacts", .{});
-                const bin_path = step2.owner.pathJoin(&.{ "build", "vcpkg_installed", dir.?, if (debug) "debug" else "", "bin" });
+                const bin_path = step2.owner.pathJoin(&.{ ".build", "vcpkg_installed", dir.?, if (debug) "debug" else "", "bin" });
                 defer step2.owner.allocator.free(bin_path);
                 doOnEachFileIf(step2, bin_path, hasLibPrefix, removeLibPrefix) catch |err| std.log.err(
                     "{} at {?}",
                     .{ err, @errorReturnTrace() },
                 );
                 doOnEachFileIf(step2, bin_path, hasWrongSuffix, renameSuffix) catch |err| std.log.err("{} at {?}", .{ err, @errorReturnTrace() });
-                const lib_path = step2.owner.pathJoin(&.{ "build", "vcpkg_installed", dir.?, if (debug) "debug" else "", "lib" });
+                const lib_path = step2.owner.pathJoin(&.{ ".build", "vcpkg_installed", dir.?, if (debug) "debug" else "", "lib" });
                 defer step2.owner.allocator.free(lib_path);
                 doOnEachFileIf(step2, lib_path, hasWrongSuffix, renameSuffix) catch |err| std.log.err("{} at {?}", .{ err, @errorReturnTrace() });
             }
@@ -194,9 +185,9 @@ pub fn vcpkg(self: *@This(), triplet: String) !void {
         .arg = triplet,
     }});
 
-    try self.sub_steps.append(.{
+    try self.sub_steps.append(self.step.owner.allocator, .{
         .name = "Building VCPKG dependencies",
-        .args = step.owner.dupeStrings(&.{ "vcpkg", "install", "--triplet", triplet, "--x-install-root=build/vcpkg_installed" }),
+        .args = step.owner.dupeStrings(&.{ "vcpkg", "install", "--triplet", triplet, "--x-install-root=.build/vcpkg_installed" }),
         .after = if (self.target.os.tag == .windows) sub_sub else null,
     });
 }
@@ -209,15 +200,15 @@ fn doSubSteps(self: *@This(), sub_steps: []SubStep, progressNode: std.Progress.N
             try c(&self.step, progressNode, sub_step.arg);
         }
         if (sub_step.args) |args| {
-            var sub_process = try self.initSubprocess(args, sub_step.cwd);
+            const spawn_options = try self.initSubprocess(args, sub_step.cwd);
             if (self.step.owner.verbose) {
-                const joined = try std.mem.join(self.step.owner.allocator, " ", sub_process.argv);
+                const joined = try std.mem.join(self.step.owner.allocator, " ", spawn_options.argv);
                 defer self.step.owner.allocator.free(joined);
-                std.log.info("Running: {s} in dir {?s}", .{ joined, sub_process.cwd });
+                std.log.info("Running: {s} in dir {any}", .{ joined, spawn_options.cwd });
             }
-            if (sub_process.spawn()) {
+            if (std.process.spawn(self.step.owner.graph.io, spawn_options)) |child| {
                 const sub_progress_node = progressNode.start(sub_step.name, 1);
-                sub_step.process = sub_process;
+                sub_step.process = child;
                 sub_step.progress_node = sub_progress_node;
             } else |err| try self.noFail(sub_step.name, err, @src());
         }
@@ -226,9 +217,9 @@ fn doSubSteps(self: *@This(), sub_steps: []SubStep, progressNode: std.Progress.N
     // Wait
     for (sub_steps, 0..) |*sub_step, i| {
         if (sub_step.process) |*proc| {
-            if (proc.wait()) |result| {
-                if (result.Exited != 0) {
-                    std.log.err("Dependency build step \"{s}\" failed with exit code {d}", .{ sub_step.name, result.Exited });
+            if (proc.wait(self.step.owner.graph.io)) |result| {
+                if (result.exited != 0) {
+                    std.log.err("Dependency build step \"{s}\" failed with exit code {d}", .{ sub_step.name, result.exited });
                 }
                 if (sub_step.after) |after| {
                     try self.doSubSteps(after, progressNode);
@@ -244,16 +235,17 @@ fn doSubSteps(self: *@This(), sub_steps: []SubStep, progressNode: std.Progress.N
 
 fn doOnEachFileIf(step: *std.Build.Step, path: String, predicate: *const fn (name: String) bool, func: *const fn (
     alloc: std.mem.Allocator,
-    dir: std.fs.Dir,
-    file: std.fs.Dir.Entry,
+    io: std.Io,
+    dir: std.Io.Dir,
+    file: std.Io.Dir.Entry,
 ) void) !void {
-    var dir = try step.owner.build_root.handle.openDir(path, .{ .iterate = true });
-    defer dir.close();
+    var dir = try step.owner.build_root.handle.openDir(step.owner.graph.io, path, .{ .iterate = true });
+    defer dir.close(step.owner.graph.io);
     var it = dir.iterateAssumeFirstIteration();
-    while (try it.next()) |file| {
+    while (try it.next(step.owner.graph.io)) |file| {
         if (file.kind == .file) {
             if (predicate(file.name)) {
-                func(step.owner.allocator, dir, file);
+                func(step.owner.allocator, step.owner.graph.io, dir, file);
             }
         }
     }
@@ -267,26 +259,26 @@ fn hasWrongSuffix(name: String) bool {
     return std.mem.endsWith(u8, name, "dll.a");
 }
 
-fn removeLibPrefix(_: std.mem.Allocator, dir: std.fs.Dir, file: std.fs.Dir.Entry) void {
-    dir.rename(file.name, file.name[3..]) catch |err| {
+fn removeLibPrefix(_: std.mem.Allocator, io: std.Io, dir: std.Io.Dir, file: std.Io.Dir.Entry) void {
+    dir.rename(file.name, dir, file.name[3..], io) catch |err| {
         std.log.err("Could not rename prefix {s}: {}", .{ file.name, err });
     };
 }
 
-fn renameSuffix(alloc: std.mem.Allocator, dir: std.fs.Dir, file: std.fs.Dir.Entry) void {
+fn renameSuffix(alloc: std.mem.Allocator, io: std.Io, dir: std.Io.Dir, file: std.Io.Dir.Entry) void {
     const new_name = std.mem.concat(
         alloc,
         u8,
         &.{ file.name[0 .. file.name.len - 5], if (file.name[file.name.len - 6] == '.') "" else ".", "lib" },
     ) catch @panic("OOM");
     defer alloc.free(new_name);
-    dir.rename(file.name, new_name) catch |err| {
+    dir.rename(file.name, dir, new_name, io) catch |err| {
         std.log.err("Could not rename suffix {s}: {}", .{ file.name, err });
     };
 }
 
 fn compileInstallNameTool(b: *std.Build) void { // is used within VCPKG and CMake build process when building for macOS
-    _ = b.build_root.handle.access("build/install_name_tool", .{}) catch
+    _ = b.build_root.handle.access(b.graph.io, ".build/install_name_tool", .{}) catch
         b.run(&.{
             b.graph.zig_exe,
             "c++",
@@ -295,6 +287,6 @@ fn compileInstallNameTool(b: *std.Build) void { // is used within VCPKG and CMak
             "-I",
             "bootstrap/install_name_tool/include",
             "-o",
-            "build/install_name_tool",
+            ".build/install_name_tool",
         });
 }

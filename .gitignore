@@ -1,6 +1,7 @@
 .zig-cache/
 zig-out/
-build/
+zig-pkg/
+.build/
 .vs/
 imgui.ini
 .zed/

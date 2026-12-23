@@ -59,7 +59,7 @@ if (CMAKE_SYSTEM_NAME STREQUAL "Darwin")
         "-D' __OSX_AVAILABLE_BUT_DEPRECATED(_osxIntro, _osxDep, _iosIntro, _iosDep)='"
         "-D'__OSX_AVAILABLE_BUT_DEPRECATED_MSG(_osxIntro, _osxDep, _iosIntro, _iosDep, _msg)='") # Zig does not somehow parse availability macros correctly
 
-    
+
     if(DEFINED ENV{MACOSSDK})
         list(APPEND ADDITIONAL_ARGS "-F $ENV{MACOSSDK}/System/Library/Frameworks")
         list(APPEND ADDITIONAL_ARGS "-F $ENV{MACOSSDK}/System/Library/PrivateFrameworks")
@@ -76,7 +76,7 @@ if (CMAKE_SYSTEM_NAME STREQUAL "Darwin")
 else()
     set(ADDITIONAL_ARGS "-target $ENV{ZIG_TARGET} -fno-sanitize=all -z undefs")
 endif()
-    
+
 string (REPLACE ";" " " ADDITIONAL_ARGS_STR "${ADDITIONAL_ARGS}")
 
 set(CMAKE_C_COMPILER "${ZIG}" CACHE FILEPATH "")
@@ -85,7 +85,7 @@ set(ENV{CC} "${CMAKE_C_COMPILER} cc ${ADDITIONAL_ARGS_STR}")
 set(CMAKE_CXX_COMPILER "${ZIG}" CACHE FILEPATH "")
 set(ENV{CXX} "${CMAKE_CXX_COMPILER} c++ ${ADDITIONAL_ARGS_STR}")
 
-set(BUILD_DIR "${CMAKE_CURRENT_LIST_DIR}/../../build")
+set(BUILD_DIR "${CMAKE_CURRENT_LIST_DIR}/../../.build")
 
 if(NOT ALREADY_HERE EQUAL 1)
     set(ALREADY_HERE 1)

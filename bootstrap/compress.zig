@@ -45,11 +45,14 @@ fn make(step: *std.Build.Step, options: std.Build.Step.MakeOptions) anyerror!voi
 fn wrapped(self: *@This()) !void {
     var step = &self.step;
     const source = self.source.getPath(step.owner);
-    const reader = std.fs.openFileAbsolute(source, .{}) catch |e| {
+    const f = std.Io.Dir.openFileAbsolute(step.owner.graph.io, source, .{}) catch |e| {
         return step.fail("unable to open file '{s}': {s}", .{ source, @errorName(e) });
     };
+    defer f.close(step.owner.graph.io);
 
-    const read = reader.readToEndAlloc(self.step.owner.allocator, 20 * 1024 * 1024) catch |e| {
+    var reader = f.reader(self.step.owner.graph.io, &.{});
+
+    const read = reader.interface.allocRemaining(self.step.owner.allocator, .limited(20 * 1024 * 1024)) catch |e| {
         return step.fail("unable to read file '{s}': {s}", .{ source, @errorName(e) });
     };
     var man = step.owner.graph.cache.obtain();
@@ -66,50 +69,43 @@ fn wrapped(self: *@This()) !void {
     }
 
     const dest_dirname = std.fs.path.dirname(dest).?;
-    step.owner.cache_root.handle.makePath(dest_dirname) catch |err| {
+    const dest_dir = step.owner.cache_root.handle.createDirPathOpen(self.step.owner.graph.io, dest_dirname, .{}) catch |err| {
         return step.fail("unable to make path '{}{s}': {s}", .{
             step.owner.cache_root, dest_dirname, @errorName(err),
         });
     };
+    defer dest_dir.close(step.owner.graph.io);
 
-    const rand_int = std.crypto.random.int(u64);
+    var rand_int: u64 = undefined;
+    step.owner.graph.io.random(@ptrCast(&rand_int));
+    const tmp_sub_path_dirname = "tmp" ++ std.Io.Dir.path.sep_str ++ std.fmt.hex(rand_int);
     const tmp_sub_path = try std.fs.path.join(
         step.owner.allocator,
-        &.{ "tmp", &std.Build.hex64(rand_int), std.fs.path.basename(dest) },
+        &.{ tmp_sub_path_dirname, std.fs.path.basename(dest) },
     );
-    const tmp_sub_path_dirname = std.fs.path.dirname(tmp_sub_path).?;
 
-    step.owner.cache_root.handle.makePath(tmp_sub_path_dirname) catch |err| {
+    step.owner.cache_root.handle.createDirPath(self.step.owner.graph.io, tmp_sub_path_dirname) catch |err| {
         return step.fail("unable to make temporary directory '{}{s}': {s}", .{
             step.owner.cache_root, tmp_sub_path_dirname, @errorName(err),
         });
     };
 
-    const file = try step.owner.cache_root.handle.createFile(tmp_sub_path, .{});
-    var stream = std.io.fixedBufferStream(read);
-    try std.compress.zlib.compress(stream.reader(), file.writer(), .{});
+    const file = try step.owner.cache_root.handle.createFile(step.owner.graph.io, tmp_sub_path, .{});
+    var deflate_buf: [std.compress.flate.max_window_len * 2]u8 = undefined;
+    var writer = file.writer(step.owner.graph.io, &.{});
+    var compress = try std.compress.flate.Compress.init(&writer.interface, &deflate_buf, .gzip, .best);
+    try compress.writer.writeAll(read);
+    try compress.finish();
+    try writer.flush();
 
-    file.close();
-    reader.close();
+    file.close(step.owner.graph.io);
 
-    step.owner.cache_root.handle.rename(tmp_sub_path, dest) catch |err| switch (err) {
-        error.PathAlreadyExists => {
-            // Other process beat us to it. Clean up the temp file.
-            step.owner.cache_root.handle.deleteFile(tmp_sub_path) catch |e| {
-                try step.addError("warning: unable to delete temp file '{}{s}': {s}", .{
-                    step.owner.cache_root, tmp_sub_path, @errorName(e),
-                });
-            };
-            step.result_cached = true;
-            return;
-        },
-        else => {
-            return step.fail("unable to rename options from '{}{s}' to '{}{s}': {s}", .{
-                step.owner.cache_root, tmp_sub_path,
-                step.owner.cache_root, dest,
-                @errorName(err),
-            });
-        },
+    step.owner.cache_root.handle.rename(tmp_sub_path, dest_dir, std.fs.path.basename(dest), step.owner.graph.io) catch |err| {
+        return step.fail("unable to rename options from '{}{s}' to '{}{s}': {s}", .{
+            step.owner.cache_root, tmp_sub_path,
+            step.owner.cache_root, dest,
+            @errorName(err),
+        });
     };
 
     try step.writeManifestAndWatch(&man);

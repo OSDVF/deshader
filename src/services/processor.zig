@@ -1086,10 +1086,14 @@ fn processExpression(
     const wrapped_span = tree.nodeSpan(node);
     const wrapped_orig_str = wrapped_span.text(self.config.source);
     const wrapped_result = if (only_children)
-        try self.processAllChildren(node, &wrapped_ctx, do_instruments)
+        try self.processAllChildren(node, context, do_instruments)
     else
-        try self.processNode(node, &wrapped_ctx, do_instruments);
-    var applied = try wrapped_ctx.inserts.applyToOffseted(self.config.source, wrapped_span.start, self.config.allocator);
+        try self.processNode(node, context, do_instruments);
+    var applied = try wrapped_ctx.inserts.applyToOffseted(
+        self.config.source[wrapped_span.start..wrapped_span.end],
+        wrapped_span.start,
+        self.config.allocator,
+    );
     const wrapped_str = if (applied) |*s|
         try s.toOwnedSlice(self.config.allocator)
     else
@@ -1877,7 +1881,7 @@ pub const Inserts = struct {
 
     /// Apply the inserts to the source code which has cut the first `offset` characters. Useful when processing only a part of the source code.
     pub fn applyToOffseted(self: *@This(), source: String, offset: usize, allocator: std.mem.Allocator) !?std.ArrayListUnmanaged(u8) {
-        var result = try std.ArrayListUnmanaged(u8).initCapacity(allocator, source.len + 1 - offset);
+        var result = try std.ArrayListUnmanaged(u8).initCapacity(allocator, source.len + 1);
 
         var it = self.inserts.inorderIterator(); //Why can't I iterate on const Treap?
         if (it.current == null) {

@@ -34,6 +34,9 @@ var dependencies_step: DependenciesStep = undefined;
 // SAFETY: assigned very early in build()
 var options: Options = undefined;
 
+var threaded: std.Io.Threaded = .init_single_threaded;
+const io = threaded.io();
+
 pub fn build(b: *std.Build) !void {
     var target = b.standardTargetOptions(.{});
     const optimize: std.builtin.OptimizeMode = switch (b.release_mode) {
@@ -138,7 +141,7 @@ pub fn build(b: *std.Build) !void {
         ) orelse
             if (optimize == .Debug) 5 else null,
         .output = otype,
-        .sanitize = b.option(bool, "sanitize", "Enable sanitizers (implicit for debug mode)") orelse default_traces,
+        .sanitize = b.option(std.zig.SanitizeC, "sanitize", "Enable sanitizers (implicit for debug mode)") orelse if (default_traces) .full else .off,
         .sdk = b.option(String, "sdk", "SDK path (macOS only, defaults to the one selected by xcode-select)"),
         .stack_check = option_stack_check,
         .stack_protector = b.option(bool, "stackProtector", "Enable stack protector (implicit for debug mode)") orelse
@@ -220,7 +223,7 @@ pub fn build(b: *std.Build) !void {
     }
     // translate zig flags to cflags and cxxflags (will be used when building VCPKG dependencies)
     // uses heap alloctor, because if b.allocator was used, the env would be deallocated after the config phase
-    var env = try std.process.getEnvMap(std.heap.page_allocator);
+    var env = try std.process.Environ.Map.clone(&b.graph.environ_map, b.allocator);
     defer env.deinit();
 
     inline for (.{ "CFLAGS", "CXXFLAGS" }) |flags| {
@@ -274,7 +277,7 @@ pub fn build(b: *std.Build) !void {
     });
     deshader_module.addImport("args", args_mod);
 
-    const deshader_dependent_dlls = std.ArrayList(String).init(b.allocator);
+    const deshader_dependent_dlls: std.ArrayList(String) = .empty;
 
     // Websocket
     const websocket_dependency = b.dependency("websocket", .{ .target = target, .optimize = optimize });
@@ -342,14 +345,16 @@ pub fn build(b: *std.Build) !void {
     deshader_options.addOption(Options.OutputType, "otype", options.output);
     deshader_options.addOption(?u32, "memory_safety", options.memory_safety);
     const version = resolve: {
-        const version_result = try std.process.Child.run(
-            .{ .allocator = b.allocator, .argv = &.{ "git", "describe", "--tags", "--always", "--abbrev=0", "--exact-match" } },
+        const version_result = try std.process.run(
+            b.allocator,
+            b.graph.io,
+            .{ .argv = &.{ "git", "describe", "--tags", "--always", "--abbrev=0", "--exact-match" } },
         );
-        if (version_result.term == .Exited and version_result.term.Exited == 0 and std.ascii.isDigit(version_result.stdout[0])) {
+        if (version_result.term == .exited and version_result.term.exited == 0 and std.ascii.isDigit(version_result.stdout[0])) {
             break :resolve version_result.stdout; // tag with a digit => version number
         } else {
-            const rev_result = try std.process.Child.run(.{ .allocator = b.allocator, .argv = &.{ "git", "rev-parse", "--short", "HEAD" } });
-            if (rev_result.term == .Exited and rev_result.term.Exited == 0) {
+            const rev_result = try std.process.run(b.allocator, b.graph.io, .{ .argv = &.{ "git", "rev-parse", "--short", "HEAD" } });
+            if (rev_result.term == .exited and rev_result.term.exited == 0) {
                 break :resolve rev_result.stdout; // else use commit hash
             } else {
                 break :resolve "unknown";
@@ -390,11 +395,11 @@ pub fn build(b: *std.Build) !void {
             else => &.{ "nm", "--format=posix", "--defined-only", "-DAp" },
         });
         if (b.enable_wine) {
-            _ = try std.process.Child.run(.{ .allocator = b.allocator, .argv = &.{ "wineserver", "-k" } }); // To apply the new WINEDEBUG settings
+            _ = try std.process.run(b.allocator, b.graph.io, .{ .argv = &.{ "wineserver", "-k" } }); // To apply the new WINEDEBUG settings
             run_symbol_enum.setEnvironmentVariable("WINEDEBUG", "-all"); //otherwise expectStdErrEqual("") will not ignore fixme messages
         }
         for (GlLibNames) |libName| {
-            if (try PositronSdk.fileWithPrefixExists(b.allocator, host_libs_location, libName)) |real_name| {
+            if (try PositronSdk.fileWithPrefixExists(b.allocator, b.graph.io, host_libs_location, libName)) |real_name| {
                 run_symbol_enum.addArg(try hostToTargetPath(b.allocator, targetTarget, real_name, host_libs_location));
             } else {
                 if (options.ignore_missing) {
@@ -406,7 +411,7 @@ pub fn build(b: *std.Build) !void {
             }
         }
         if (!b.enable_darling) {
-            if (try PositronSdk.fileWithPrefixExists(b.allocator, host_libs_location, VulkanLibName)) |real_name| {
+            if (try PositronSdk.fileWithPrefixExists(b.allocator, b.graph.io, host_libs_location, VulkanLibName)) |real_name| {
                 run_symbol_enum.addArg(try hostToTargetPath(b.allocator, targetTarget, real_name, host_libs_location));
             } else {
                 if (options.ignore_missing) {
@@ -424,20 +429,20 @@ pub fn build(b: *std.Build) !void {
         }
         break :configure run_symbol_enum;
     };
-    var allLibraries = std.ArrayList(String).init(b.allocator);
-    try allLibraries.appendSlice(GlLibNames);
-    try allLibraries.append(VulkanLibName);
+    var allLibraries = std.ArrayList([]const u8).empty;
+    try allLibraries.appendSlice(b.allocator, GlLibNames);
+    try allLibraries.append(b.allocator, VulkanLibName);
     if (options.custom_library != null) {
         if (builtin.os.tag != .macos) {
             run_symbol_enum_cmd.addArgs(options.custom_library.?);
         }
-        try allLibraries.appendSlice(options.custom_library.?);
+        try allLibraries.appendSlice(b.allocator, options.custom_library.?);
     }
     // Parse symbol enumerator output
     var addGlProcsStep = ListGlProcsStep.init(b, targetTarget, "add_gl_procs", allLibraries.items, GlSymbolPrefixes, if (builtin.os.tag == .macos)
         b.path("libs/mac-fallback.txt")
     else
-        run_symbol_enum_cmd.captureStdOut());
+        run_symbol_enum_cmd.captureStdOut(.{}));
     if (builtin.os.tag != .macos) {
         addGlProcsStep.step.dependOn(&run_symbol_enum_cmd.step);
     }
@@ -468,8 +473,8 @@ pub fn build(b: *std.Build) !void {
 
         // Prepare the toolchain
         // Create a script that acts as `ar` script. Redirects commands to `zig ar``
-        const ar_name = if (builtin.os.tag == .windows) "build/ar.bat" else "build/ar";
-        b.build_root.handle.access(ar_name, .{ .mode = .write_only }) catch {
+        const ar_name = if (builtin.os.tag == .windows) ".build/ar.bat" else ".build/ar";
+        b.build_root.handle.access(b.graph.io, ar_name, .{}) catch {
             if (std.fs.path.dirname(ar_name)) |dir| try b.build_root.handle.makePath(dir);
             const file = try b.build_root.handle.createFile(ar_name, .{});
             defer file.close();
@@ -628,10 +633,7 @@ pub fn build(b: *std.Build) !void {
             launcher_exe.step.dependOn(&dependencies_step.step);
         }
 
-        //
-        // Embed the created dependencies
-        //
-        var files = std.ArrayList(String).init(b.allocator);
+        var files = std.ArrayList(String).empty;
         defer files.deinit();
 
         // Add all file names in the editor dist folder to `files`
@@ -641,7 +643,7 @@ pub fn build(b: *std.Build) !void {
             editor_files_lines.reset();
             while (editor_files_lines.next()) |line| {
                 const path = try std.fmt.allocPrint(b.allocator, "{s}/{s}", .{ editor_directory, std.mem.trim(u8, line, "\n\r\t ") });
-                try files.append(path);
+                try files.append(b.allocator, path);
                 if (optimize != .Debug) {
                     // In debug mode files are served from physical filesystem so one does not need to recompile Deshader each time
                     try embedCompressedFile(launcher_exe, if (options.editor) &dependencies_step.step else null, path);
@@ -886,22 +888,19 @@ pub fn build(b: *std.Build) !void {
                     const result = if (builtin.os.tag == .macos) embed: { // TODO do not run on every configure
                         // https://stackoverflow.com/questions/8923097/compile-a-binary-file-for-linking-osx
                         const stub = try std.fs.path.join(b.allocator, &.{ b.cache_root.path.?, "shaders", "stub.o" });
-                        _ = try std.process.Child.run(.{
-                            .allocator = b.allocator,
+                        _ = try std.process.run(b.allocator, b.graph.io, .{
                             .cwd_dir = dir,
                             .argv = &.{ "gcc", "-o", stub, "-c", "../bootstrap/stub.c" },
                         });
-                        break :embed try std.process.Child.run(.{
-                            .allocator = b.allocator,
+                        break :embed try std.process.run(b.allocator, b.graph.io, .{
                             .cwd_dir = dir,
                             .argv = &.{ "ld", "-r", "-o", output, "-sectcreate", "binary", shader, shader, stub },
                         });
-                    } else try std.process.Child.run(.{
-                        .allocator = b.allocator,
+                    } else try std.process.run(b.allocator, b.graph.io, .{
                         .argv = &.{ "ld", "--relocatable", "--format", "binary", "--output", output, shader },
                         .cwd_dir = dir,
                     });
-                    if (result.term.Exited == 0) {
+                    if (result.term.exited == 0) {
                         example_quad_cpp.addObjectFile(.{ .cwd_relative = output });
                     } else {
                         log.err("Failed to compile shader {s}: {s}", .{ shader, result.stderr });
@@ -1108,16 +1107,16 @@ pub fn createSubExample(compile: *std.Build.Step.Compile, comptime name: String,
 
 fn addVcpkgInstalledPaths(b: *std.Build, c: anytype, triplet: String, debug_lib: bool) !void {
     const debug = if (debug_lib) "debug" else "";
-    c.addIncludePath(b.path(b.pathJoin(&.{ "build", "vcpkg_installed", triplet, "debug", "include" })));
-    c.addIncludePath(b.path(b.pathJoin(&.{ "build", "vcpkg_installed", triplet, "include" })));
+    c.addIncludePath(b.path(b.pathJoin(&.{ ".build", "vcpkg_installed", triplet, "debug", "include" })));
+    c.addIncludePath(b.path(b.pathJoin(&.{ ".build", "vcpkg_installed", triplet, "include" })));
     if ((if (@hasDecl(@TypeOf(c.*), "rootModuleTarget")) c.rootModuleTarget() else if (c.resolved_target) |r|
         r.result
     else
         builtin.target).os.tag == .windows)
     {
-        c.addLibraryPath(b.path(b.pathJoin(&.{ "build", "vcpkg_installed", triplet, debug, "bin" })));
+        c.addLibraryPath(b.path(b.pathJoin(&.{ ".build", "vcpkg_installed", triplet, debug, "bin" })));
     }
-    c.addLibraryPath(b.path(b.pathJoin(&.{ "build", "vcpkg_installed", triplet, debug, "lib" })));
+    c.addLibraryPath(b.path(b.pathJoin(&.{ ".build", "vcpkg_installed", triplet, debug, "lib" })));
 }
 
 /// Must be called at the end of configure phase, because it could dispatch vcpkg installation
@@ -1128,7 +1127,7 @@ fn linkVcpkgLibraryStatus(compile: anytype, name: String, triplet: String, debug
     else
         builtin.target;
 
-    const vcpkg_dir = b.pathJoin(&.{ "build", "vcpkg_installed", triplet, if (debug) "debug" else "" });
+    const vcpkg_dir = b.pathJoin(&.{ ".build", "vcpkg_installed", triplet, if (debug) "debug" else "" });
     b.build_root.handle.access(vcpkg_dir, .{}) catch {
         // VCPKG libraries were not installed previously so all our check would fail. We must wait for VCPKG to install them.
         log.debug("Starting VCPKG installation in configuration phase", .{});
@@ -1184,7 +1183,7 @@ fn installVcpkgLibrary(i: *std.Build.Step.InstallArtifact, name: String, triplet
     inline for (.{ "", "lib" }) |p| {
         const name_with_ext = try std.mem.concat(b.allocator, u8, &.{ p, basename, os.dynamicLibSuffix() });
         const dll_path = b.pathJoin(&.{
-            "build",
+            ".build",
             "vcpkg_installed",
             triplet,
             if (debug_lib) "debug" else "",
@@ -1243,11 +1242,12 @@ fn findInstallStep(c: *std.Build.Step.Compile) ?*std.Build.Step.InstallArtifact 
 }
 
 fn winepath(alloc: std.mem.Allocator, path: String, toWindows: bool) !String {
-    const result = try std.process.Child.run(.{ .allocator = alloc, .argv = &.{ "winepath", if (toWindows) "-w" else "-u", path } });
-    if (result.term.Exited == 0) {
-        return std.mem.trim(u8, result.stdout, " \n\t");
-    } else if (result.term == .Exited) {
-        log.err("Failed to run winepath with code {d}: {s}", .{ result.term.Exited, result.stderr });
+    const result = try std.process.run(alloc, io, .{ .argv = &.{ "winepath", if (toWindows) "-w" else "-u", path } });
+    if (result.term == .exited) {
+        if (result.term.exited == 0) {
+            return std.mem.trim(u8, result.stdout, " \n\t");
+        }
+        log.err("Failed to run winepath with code {d}: {s}", .{ result.term.exited, result.stderr });
         return error.Winepath;
     } else {
         log.err("Failed to run winepath: {}", .{result.term});
@@ -1274,7 +1274,7 @@ fn getLdConfigPath(b: *std.Build) String { // searches for libGL
 }
 
 fn pathExists(path: String) ?String {
-    if (std.fs.accessAbsolute(path, .{})) {
+    if (std.Io.Dir.accessAbsolute(io, path, .{})) {
         return path;
     } else |_| {
         return null;

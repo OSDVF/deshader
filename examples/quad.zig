@@ -33,9 +33,9 @@ fn createWindow() ?glfw.Window {
     });
 }
 
-pub fn main() !void {
-    const env = try std.process.getEnvMap(std.heap.page_allocator);
-    const powerSave = try std.fmt.parseInt(usize, env.get("POWER_SAVE") orelse "0", 0);
+pub fn main(init: std.process.Init) !void {
+    const io = init.io;
+    engine.log.info("Showing a window with GLFW and OpenGL", .{});
     engine.log.info("Showing a window with GLFW and OpenGL", .{});
     // Initialize GLFW
     glfw.setErrorCallback(engine.errorCallback);

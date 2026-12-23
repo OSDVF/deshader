@@ -29,8 +29,9 @@ var procs: gl.ProcTable = undefined;
 // count of seconds from the start of the program
 var iTime: f32 = 0;
 
-pub fn main() !void {
-    const start_time = std.time.milliTimestamp();
+pub fn main(init: std.process.Init) !void {
+    const clock = std.Io.Clock.real;
+    const start_time = clock.now(init.io);
     const env = try std.process.getEnvMap(std.heap.page_allocator);
     const powerSave = try std.fmt.parseInt(usize, env.get("POWER_SAVE") orelse "0", 0);
     engine.log.info("Showing a SDF window with GLFW and OpenGL", .{});
@@ -111,13 +112,13 @@ pub fn main() !void {
         gl.UseProgram(program);
         gl.BindVertexArray(vao);
         gl.Uniform2f(iResolution, @floatFromInt(w), @floatFromInt(h));
-        iTime = @as(f32, @floatFromInt(std.time.milliTimestamp() - start_time)) / 1000.0;
+        iTime = @as(f32, @floatFromInt((clock.now(init.io).toMilliseconds() - start_time.toMilliseconds()) / 1_000_000)) / 1000.0;
         gl.Uniform1f(iTimeLoc, iTime);
         gl.DrawArrays(gl.TRIANGLE_STRIP, 0, 4);
 
         window.swapBuffers();
         if (powerSave > 0) {
-            std.time.sleep(powerSave * 1000000); //to miliseconds
+            try std.Io.sleep(init.io, powerSave * 1_000_000, .real); // in microseconds
         }
     }
 }

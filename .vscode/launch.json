@@ -1,305 +1,298 @@
 {
-    "version": "0.2.0",
-    "configurations": [
+  "version": "0.2.0",
+  "configurations": [
+    {
+      "name": "GDB - Launcher Hidden & Debug Quad",
+      "type": "gdb",
+      "request": "launch",
+      "cwd": "${workspaceRoot}",
+      "target": "./zig-out/bin/deshader-examples/quad",
+      "preLaunchTask": "Start Editor Server",
+      "env": {
+        "DESHADER_LIB": "zig-out/lib/libdeshader.so",
+        "DESHADER_PROCESS": "quad",
+        "POWER_SAVE": 100,
+      },
+      "autorun": [
+        "set environment LD_PRELOAD ${workspaceRoot}/zig-out/lib/libdeshader.so",
+        "set environment DYLD_INSERT_LIBRARIES ${workspaceRoot}/zig-out/lib/libdeshader.dylib",
+      ],
+    },
+    {
+      "name": "GDB - Quad & Debug Launcher",
+      "type": "gdb",
+      "request": "launch",
+      "cwd": "${workspaceRoot}",
+      "target": "./zig-out/bin/deshader-run",
+      "preLaunchTask": "Build Launcher",
+      "arguments": "-y zig-out/bin/deshader-examples/quad",
+      "env": {
+        "DESHADER_LIB": "zig-out/lib/libdeshader.so",
+        "DESHADER_GUI": "hidden",
+        "POWER_SAVE": 100,
+      },
+    },
+    {
+      "name": "GDB - Launcher Editor",
+      "type": "gdb",
+      "request": "launch",
+      "cwd": "${workspaceRoot}",
+      "target": "./zig-out/bin/deshader-run",
+      "env": {
+        "DESHADER_LIB": "zig-out/lib",
+        "DESHADER_IGNORE_PROCESS": "gdb:zsh:llvm-symbolizer:code",
+      },
+    },
+    {
+      "name": "GDB - Launcher GUI",
+      "type": "gdb",
+      "request": "launch",
+      "cwd": "${workspaceRoot}/..",
+      "target": "./deshader/zig-out/bin/deshader-run",
+      "arguments": "-g",
+      "env": {
+        "DESHADER_LIB": "deshader/zig-out/lib",
+        "DESHADER_IGNORE_PROCESS": "gdb:zsh:llvm-symbolizer:code",
+      },
+    },
+    {
+      "name": "GDB - Generate Stubs",
+      "type": "gdb",
+      "request": "launch",
+      "cwd": "${workspaceRoot}",
+      "target": "./zig-out/bin/generate_stubs",
+      "preLaunchTask": "Build Generate Stubs",
+    },
+    {
+      "type": "gdb",
+      "request": "launch",
+      "name": "GDB - Examples",
+      "target": "${workspaceRoot}/zig-out/bin/deshader-examples-all",
+      "cwd": "${workspaceRoot}",
+      "valuesFormatting": "parseText",
+      "preLaunchTask": "Build Examples",
+      "autorun": [
+        "set environment LD_PRELOAD ${workspaceRoot}/zig-out/lib/libdeshader.so",
+        "set environment DYLD_INSERT_LIBRARIES ${workspaceRoot}/zig-out/lib/libdeshader.dylib",
+      ],
+      "env": {
+        "DESHADER_IGNORE_PROCESS": "gdb:zsh:deshader-examples-all",
+      },
+    },
+    {
+      "type": "gdb",
+      "request": "launch",
+      "name": "GDB - Editor",
+      "target": "../bin/deshader-examples/editor",
+      "cwd": "${workspaceRoot}/zig-out/lib",
+      "valuesFormatting": "parseText",
+      "preLaunchTask": "Build Examples",
+      "env": {
+        "DESHADER_COMMANDS_WS": "8082",
+        "DESHADER_IGNORE_PROCESS": "gdb:zsh",
+      },
+      "autorun": [
+        "set environment LD_PRELOAD ${workspaceRoot}/zig-out/lib/libdeshader.so",
+      ],
+    },
+    {
+      "type": "gdb",
+      "request": "launch",
+      "name": "GDB - Quad",
+      "target": "${workspaceRoot}/zig-out/bin/deshader-examples/quad",
+      "cwd": "${workspaceRoot}",
+      "valuesFormatting": "parseText",
+      "env": {
+        "DESHADER_IGNORE_PROCESS": "gdb:zsh:lldb",
+        "DESHADER_PROCESS": "quad",
+        "LD_PRELOAD": "${workspaceRoot}/zig-out/lib/libdeshader.so",
+        "DYLD_INSERT_LIBRARIES": "${workspaceRoot}/zig-out/lib/libdeshader.dylib",
+        "DESHADER_COMMANDS_WS": "8082",
+        "LIBGL_DEBUG": "verbose",
+        "MESA_DEBUG": "1",
+        "DESHADER_START_SERVER": "1",
+        "DESHADER_LSP": "8083",
+        "DESHADER_GUI": "1",
+        "POWER_SAVE": "100",
+        "__NV_PRIME_RENDER_OFFLOAD": "0",
+        "G_DEBUG_MESSAGES": "all",
+      },
+    },
+    {
+      "type": "lldb-mi",
+      "request": "launch",
+      "name": "LLDB - Quad",
+      "target": "./zig-out/bin/deshader-examples/quad",
+      "cwd": "${workspaceRoot}",
+      "valuesFormatting": "parseText",
+      "env": {
+        "DESHADER_IGNORE_PROCESS": "gdb:zsh:lldb",
+        "DESHADER_PROCESS": "quad",
+        "LD_PRELOAD": "${workspaceRoot}/zig-out/lib/libdeshader.so",
+        "DYLD_INSERT_LIBRARIES": "${workspaceRoot}/zig-out/lib/libdeshader.dylib",
+        "DESHADER_COMMANDS_WS": "8082",
+        "DESHADER_START_SERVER": "1",
+        "DESHADER_LSP": "8083",
+        "DESHADER_GUI": "1",
+        "POWER_SAVE": "100",
+        "__NV_PRIME_RENDER_OFFLOAD": "0",
+        "G_DEBUG_MESSAGES": "all",
+      },
+    },
+    {
+      "type": "gdb",
+      "request": "launch",
+      "name": "GDB - SDF",
+      "target": "./zig-out/bin/deshader-examples/sdf",
+      "cwd": "${workspaceRoot}",
+      "valuesFormatting": "parseText",
+      "preLaunchTask": "Build Examples",
+      "autorun": [
+        "set environment LD_PRELOAD ${workspaceRoot}/zig-out/lib/libdeshader.so",
+      ],
+      "env": {
+        "DESHADER_IGNORE_PROCESS": "gdb:zsh",
+        "DESHADER_LIB_ROOT": "/usr/lib/",
+        "DESHADER_COMMANDS_WS": "8082",
+        "DESHADER_START_SERVER": "1",
+        "DESHADER_LSP": "8083",
+        "POWER_SAVE": "100",
+      },
+    },
+    {
+      "type": "cppvsdbg",
+      "request": "launch",
+      "program": "${workspaceRoot}/zig-out/bin/deshader-examples/quad.exe",
+      "name": "CPPDBG - Quad",
+      "cwd": "${workspaceRoot}/zig-out/bin/",
+      "environment": [
         {
-            "name": "GDB - Launcher Hidden & Debug Quad",
-            "type": "gdb",
-            "request": "launch",
-            "cwd": "${workspaceRoot}",
-            "target": "./zig-out/bin/deshader-examples/quad",
-            "preLaunchTask": "Start Editor Server",
-            "env": {
-                "DESHADER_LIB": "zig-out/lib/libdeshader.so",
-                "DESHADER_PROCESS": "quad",
-                "POWER_SAVE": 100
-            },
-            "autorun": [
-                "set environment LD_PRELOAD ${workspaceRoot}/zig-out/lib/libdeshader.so",
-                "set environment DYLD_INSERT_LIBRARIES ${workspaceRoot}/zig-out/lib/libdeshader.dylib",
-            ]
+          "name": "POWER_SAVE",
+          "value": "100",
         },
+      ],
+    },
+    {
+      "type": "cppvsdbg",
+      "request": "launch",
+      "program": "${workspaceRoot}/zig-out/bin/deshader-examples/linked_cpp.exe",
+      "name": "CPPDBG - Editor Linked",
+      "cwd": "${workspaceRoot}/zig-out/lib/",
+      "environment": [
         {
-            "name": "GDB - Quad & Debug Launcher",
-            "type": "gdb",
-            "request": "launch",
-            "cwd": "${workspaceRoot}",
-            "target": "./zig-out/bin/deshader-run",
-            "preLaunchTask": "Build Launcher",
-            "arguments": "-y zig-out/bin/deshader-examples/quad",
-            "env": {
-                "DESHADER_LIB": "zig-out/lib/libdeshader.so",
-                "DESHADER_GUI": "hidden",
-                "POWER_SAVE": 100
-            },
+          "name": "DESHADER_COMMANDS_WS",
+          "value": "8082",
         },
-        {
-            "name": "GDB - Launcher Editor",
-            "type": "gdb",
-            "request": "launch",
-            "cwd": "${workspaceRoot}",
-            "target": "./zig-out/bin/deshader-run",
-            "env": {
-                "DESHADER_LIB": "zig-out/lib",
-                "DESHADER_IGNORE_PROCESS": "gdb:zsh:llvm-symbolizer:code",
-            },
-        },
-        {
-            "name": "GDB - Launcher GUI",
-            "type": "gdb",
-            "request": "launch",
-            "cwd": "${workspaceRoot}/..",
-            "target": "./deshader/zig-out/bin/deshader-run",
-            "arguments": "-g",
-            "env": {
-                "DESHADER_LIB": "deshader/zig-out/lib",
-                "DESHADER_IGNORE_PROCESS": "gdb:zsh:llvm-symbolizer:code",
-            },
-        },
-        {
-            "name": "GDB - Generate Stubs",
-            "type": "gdb",
-            "request": "launch",
-            "cwd": "${workspaceRoot}",
-            "target": "./zig-out/bin/generate_stubs",
-            "preLaunchTask": "Build Generate Stubs",
-        },
-        {
-            "type": "gdb",
-            "request": "launch",
-            "name": "GDB - Examples",
-            "target": "${workspaceRoot}/zig-out/bin/deshader-examples-all",
-            "cwd": "${workspaceRoot}",
-            "valuesFormatting": "parseText",
-            "preLaunchTask": "Build Examples",
-            "autorun": [
-                "set environment LD_PRELOAD ${workspaceRoot}/zig-out/lib/libdeshader.so",
-                "set environment DYLD_INSERT_LIBRARIES ${workspaceRoot}/zig-out/lib/libdeshader.dylib",
-            ],
-            "env": {
-                "DESHADER_IGNORE_PROCESS": "gdb:zsh:deshader-examples-all",
-            },
-        },
-        {
-            "type": "gdb",
-            "request": "launch",
-            "name": "GDB - Editor",
-            "target": "../bin/deshader-examples/editor",
-            "cwd": "${workspaceRoot}/zig-out/lib",
-            "valuesFormatting": "parseText",
-            "preLaunchTask": "Build Examples",
-            "env": {
-                "DESHADER_COMMANDS_WS": "8082",
-                "DESHADER_IGNORE_PROCESS": "gdb:zsh",
-            },
-            "autorun": [
-                "set environment LD_PRELOAD ${workspaceRoot}/zig-out/lib/libdeshader.so"
-            ],
-        },
-        {
-            "type": "gdb",
-            "request": "launch",
-            "name": "GDB - Quad",
-            "target": "${workspaceRoot}/zig-out/bin/deshader-examples/quad",
-            "cwd": "${workspaceRoot}",
-            "valuesFormatting": "parseText",
-            "env": {
-                "DESHADER_IGNORE_PROCESS": "gdb:zsh:lldb",
-                "DESHADER_PROCESS": "quad",
-                "LD_PRELOAD": "${workspaceRoot}/zig-out/lib/libdeshader.so",
-                "DYLD_INSERT_LIBRARIES": "${workspaceRoot}/zig-out/lib/libdeshader.dylib",
-                "DESHADER_COMMANDS_WS": "8082",
-                "LIBGL_DEBUG": "verbose",
-                "MESA_DEBUG" : "1",
-                "DESHADER_START_SERVER": "1",
-                "DESHADER_LSP": "8083",
-                "DESHADER_GUI": "1",
-                "POWER_SAVE": "100",
-                "__NV_PRIME_RENDER_OFFLOAD": "0",
-                "G_DEBUG_MESSAGES": "all",
-                
-            
-            }
-        },
-        {
-            "type": "lldb-mi",
-            "request": "launch",
-            "name": "LLDB - Quad",
-            "target": "./zig-out/bin/deshader-examples/quad",
-            "cwd": "${workspaceRoot}",
-            "valuesFormatting": "parseText",
-            "preLaunchTask": "Build Examples",
-            "env": {
-                "DESHADER_IGNORE_PROCESS": "gdb:zsh:lldb",
-                "DESHADER_PROCESS": "quad",
-                "LD_PRELOAD": "${workspaceRoot}/zig-out/lib/libdeshader.so",
-                "DYLD_INSERT_LIBRARIES": "${workspaceRoot}/zig-out/lib/libdeshader.dylib",
-                "DESHADER_COMMANDS_WS": "8082",
-                "DESHADER_START_SERVER": "1",
-                "DESHADER_LSP": "8083",
-                "DESHADER_GUI": "1",
-                "POWER_SAVE": "100",
-                "__NV_PRIME_RENDER_OFFLOAD": "0",
-                "G_DEBUG_MESSAGES": "all",
-            }
-        },
-        {
-            "type": "gdb",
-            "request": "launch",
-            "name": "GDB - SDF",
-            "target": "./zig-out/bin/deshader-examples/sdf",
-            "cwd": "${workspaceRoot}",
-            "valuesFormatting": "parseText",
-            "preLaunchTask": "Build Examples",
-            "autorun": [
-                "set environment LD_PRELOAD ${workspaceRoot}/zig-out/lib/libdeshader.so"
-            ],
-            "env": {
-                "DESHADER_IGNORE_PROCESS": "gdb:zsh",
-                "DESHADER_LIB_ROOT": "/usr/lib/",
-                "DESHADER_COMMANDS_WS": "8082",
-                "DESHADER_START_SERVER": "1",
-                "DESHADER_LSP": "8083",
-                "POWER_SAVE": "100",
-                
-            }
-        },
-        {
-            "type": "cppvsdbg",
-            "request": "launch",
-            "program": "${workspaceRoot}/zig-out/bin/deshader-examples/quad.exe",
-            "name": "CPPDBG - Quad",
-            "cwd": "${workspaceRoot}/zig-out/bin/",
-            "environment": [
-                {
-                    "name": "POWER_SAVE",
-                    "value": "100"
-                }
-            ]
-        },
-        {
-            "type": "cppvsdbg",
-            "request": "launch",
-            "program": "${workspaceRoot}/zig-out/bin/deshader-examples/linked_cpp.exe",
-            "name": "CPPDBG - Editor Linked",
-            "cwd": "${workspaceRoot}/zig-out/lib/",
-            "environment": [
-                {
-                    "name": "DESHADER_COMMANDS_WS",
-                    "value": "8082"
-                }
-            ]
-        },
-        {
-            "type": "cppvsdbg",
-            "request": "launch",
-            "program": "debug_commands.exe",
-            "name": "CPPDBG - Debug Commands",
-            "cwd": "${workspaceRoot}/zig-out/bin/deshader-examples/",
-            "preLaunchTask": "Build Examples",
-        },
-        {
-            "name": "CPPDBG - Launcher",
-            "request": "launch",
-            "type": "cppvsdbg",
-            "program": "${workspaceRoot}/zig-out/bin/deshader-run",
-            "args": [
-                "-y",
-                "zig-out/bin/deshader-examples/quad.exe"
-            ],
-            "preLaunchTask": "Build Launcher",
-            "cwd": "${workspaceRoot}"
-        },
-        {
-            "name": "CPPDBG - Launcher GUI",
-            "request": "launch",
-            "type": "cppvsdbg",
-            "program": "${workspaceRoot}/zig-out/bin/deshader-run",
-    
-            "preLaunchTask": "Build Launcher",
-            "cwd": "${workspaceRoot}"
-        },
-        {
-            "name": "CPPDBG - Examples-All",
-            "request": "launch",
-            "type": "cppvsdbg",
-            "program": "${workspaceRoot}/zig-out/bin/deshader-examples-all",
-    
-            "preLaunchTask": "Build Examples",
-            "cwd": "${workspaceRoot}/zig-out/bin/"
-        },
-        {
-            "type": "gdb",
-            "request": "launch",
-            "name": "GDB - Editor in C++",
-            "target": "./zig-out/bin/deshader-examples/linked_cpp",
-            "cwd": "${workspaceRoot}",
-            "valuesFormatting": "parseText",
-            "preLaunchTask": "Build Examples",
-            "env": {
-                "LD_LIBRARY_PATH": "${workspaceRoot}/zig-out/lib",
-                "DYLD_LIBRARY_PATH": "${workspaceRoot}/zig-out/lib",
-            },
-        },
-        {
-            "type": "gdb",
-            "request": "launch",
-            "name": "GDB - Debug Commands",
-            "target": "./zig-out/bin/deshader-examples/debug_commands",
-            "cwd": "${workspaceRoot}",
-            "valuesFormatting": "parseText",
-            "preLaunchTask": "Build Examples",
-            "autorun": [
-                "set environment LD_PRELOAD ${workspaceRoot}/zig-out/lib/libdeshader.so"
-            ],
-            "env": {
-                "DESHADER_IGNORE_PROCESS": "gdb:zsh",
-            }
-        },
-        {
-            "name": "GDB Attach",
-            "type": "gdb",
-            "request": "attach",
-            "executable": "${workspaceRoot}/zig-out/bin/deshader-examples/quad.exe",
-            "remote": true,
-            "target": "localhost:42887",
-            "cwd": "${workspaceRoot}",
-        },
-        {
-            "name": "LLDB Attach", // Use for Wine debugging
-            "type": "lldb", // Execute add-dsym zig-out/bin/deshader-quad.pdb afterwards to get smybols
-            "request": "attach",
-            "pid": "${command:pickMyProcess}",
-        },
-        {
-            "type": "gdb",
-            "request": "launch",
-            "name": "GDB - Quad in C++",
-            "target": "./zig-out/bin/deshader-examples/quad_cpp",
-            "cwd": "${workspaceRoot}",
-            "valuesFormatting": "parseText",
-            "preLaunchTask": "Build Examples",
-            "autorun": [
-                "set environment LD_PRELOAD ${workspaceRoot}/zig-out/lib/libdeshader.so",
-                "set environment DYLD_INSERT_LIBRARIES ${workspaceRoot}/zig-out/lib/libdeshader.dylib"
-            ]
-        },
-        {
-            "type": "gdb",
-            "request": "launch",
-            "name": "GDB - Editor in C++ from CMake",
-            "target": "${workspaceRoot}/build/example_editor",
-            "cwd": "${workspaceRoot}",
-        },
-        {
-            "type": "gdb",
-            "request": "launch",
-            "name": "GDB - Quad in C++ from CMake",
-            "target": "${workspaceRoot}/build/example_quad",
-            "cwd": "${workspaceRoot}",
-            "autorun": [
-                "set environment LD_PRELOAD ${workspaceRoot}/build/lib/libdeshader.so",
-                "set environment DESHADER_PROCESS example_quad"
-            ],
-        },
-    ]
+      ],
+    },
+    {
+      "type": "cppvsdbg",
+      "request": "launch",
+      "program": "debug_commands.exe",
+      "name": "CPPDBG - Debug Commands",
+      "cwd": "${workspaceRoot}/zig-out/bin/deshader-examples/",
+      "preLaunchTask": "Build Examples",
+    },
+    {
+      "name": "CPPDBG - Launcher",
+      "request": "launch",
+      "type": "cppvsdbg",
+      "program": "${workspaceRoot}/zig-out/bin/deshader-run",
+      "args": ["-y", "zig-out/bin/deshader-examples/quad.exe"],
+      "preLaunchTask": "Build Launcher",
+      "cwd": "${workspaceRoot}",
+    },
+    {
+      "name": "CPPDBG - Launcher GUI",
+      "request": "launch",
+      "type": "cppvsdbg",
+      "program": "${workspaceRoot}/zig-out/bin/deshader-run",
+
+      "preLaunchTask": "Build Launcher",
+      "cwd": "${workspaceRoot}",
+    },
+    {
+      "name": "CPPDBG - Examples-All",
+      "request": "launch",
+      "type": "cppvsdbg",
+      "program": "${workspaceRoot}/zig-out/bin/deshader-examples-all",
+
+      "preLaunchTask": "Build Examples",
+      "cwd": "${workspaceRoot}/zig-out/bin/",
+    },
+    {
+      "type": "gdb",
+      "request": "launch",
+      "name": "GDB - Editor in C++",
+      "target": "./zig-out/bin/deshader-examples/linked_cpp",
+      "cwd": "${workspaceRoot}",
+      "valuesFormatting": "parseText",
+      "preLaunchTask": "Build Examples",
+      "env": {
+        "LD_LIBRARY_PATH": "${workspaceRoot}/zig-out/lib",
+        "DYLD_LIBRARY_PATH": "${workspaceRoot}/zig-out/lib",
+      },
+    },
+    {
+      "type": "gdb",
+      "request": "launch",
+      "name": "GDB - Debug Commands",
+      "target": "./zig-out/bin/deshader-examples/debug_commands",
+      "cwd": "${workspaceRoot}",
+      "valuesFormatting": "parseText",
+      "preLaunchTask": "Build Examples",
+      "autorun": [
+        "set environment LD_PRELOAD ${workspaceRoot}/zig-out/lib/libdeshader.so",
+      ],
+      "env": {
+        "DESHADER_IGNORE_PROCESS": "gdb:zsh",
+      },
+    },
+    {
+      "name": "GDB Attach",
+      "type": "gdb",
+      "request": "attach",
+      "executable": "${workspaceRoot}/zig-out/bin/deshader-examples/quad.exe",
+      "remote": true,
+      "target": "localhost:42887",
+      "cwd": "${workspaceRoot}",
+    },
+    {
+      "name": "LLDB Attach", // Use for Wine debugging
+      "type": "lldb", // Execute add-dsym zig-out/bin/deshader-quad.pdb afterwards to get smybols
+      "request": "attach",
+      "pid": "${command:pickMyProcess}",
+    },
+    {
+      "type": "gdb",
+      "request": "launch",
+      "name": "GDB - Quad in C++",
+      "target": "./zig-out/bin/deshader-examples/quad_cpp",
+      "cwd": "${workspaceRoot}",
+      "valuesFormatting": "parseText",
+      "preLaunchTask": "Build Examples",
+      "autorun": [
+        "set environment LD_PRELOAD ${workspaceRoot}/zig-out/lib/libdeshader.so",
+        "set environment DYLD_INSERT_LIBRARIES ${workspaceRoot}/zig-out/lib/libdeshader.dylib",
+      ],
+    },
+    {
+      "type": "gdb",
+      "request": "launch",
+      "name": "GDB - Editor in C++ from CMake",
+      "target": "${workspaceRoot}/.build/example_editor",
+      "cwd": "${workspaceRoot}",
+    },
+    {
+      "type": "gdb",
+      "request": "launch",
+      "name": "GDB - Quad in C++ from CMake",
+      "target": "${workspaceRoot}/.build/example_quad",
+      "cwd": "${workspaceRoot}",
+      "autorun": [
+        "set environment LD_PRELOAD ${workspaceRoot}/.build/lib/libdeshader.so",
+        "set environment DESHADER_PROCESS example_quad",
+      ],
+    },
+  ],
 }

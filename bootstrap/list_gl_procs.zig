@@ -57,16 +57,22 @@ fn make(step: *std.Build.Step, options: std.Build.Step.MakeOptions) anyerror!voi
     defer node.end();
     const self: *@This() = @fieldParentPtr("step", step);
     const path = self.symbolsOutput.getPath(step.owner);
-    const symbolsFile = std.fs.cwd().openFile(path, .{}) catch |e| {
+    const symbolsFile = std.Io.Dir.cwd().openFile(step.owner.graph.io, path, .{}) catch |e| {
         std.log.err("{} {s}", .{ e, path });
         return e;
     };
-    const reader = symbolsFile.reader();
-    var glProcs = std.StringArrayHashMap(void).init(step.owner.allocator);
-    defer glProcs.deinit();
-    while (try reader.readUntilDelimiterOrEofAlloc(self.step.owner.allocator, '\n', 1024 * 1024)) |symbolsLine| {
-        defer self.step.owner.allocator.free(symbolsLine);
+    var buf: [1024 * 1024]u8 = undefined;
+    var reader_wrapper = symbolsFile.reader(step.owner.graph.io, &buf);
+    const reader = &reader_wrapper.interface;
+    var glProcs = std.array_hash_map.String(void){};
+    defer glProcs.deinit(step.owner.allocator);
+    while (try reader.takeDelimiter('\n')) |symbolsLine| {
+        // symbolsLine is a slice from the buffer, no need to free unless it's an allocation
         var tokens = std.mem.tokenizeScalar(u8, symbolsLine, ' ');
+
+
+
+
         const libName = tokens.next();
         const symbolNameUnix = tokens.next();
         if (self.target == .windows) {
@@ -85,20 +91,20 @@ fn make(step: *std.Build.Step, options: std.Build.Step.MakeOptions) anyerror!voi
             }
             for (self.symbolPrefixes) |prefix| {
                 if (std.mem.startsWith(u8, symbolNameWindows.?, prefix)) {
-                    try glProcs.put(self.step.owner.fmt("pub var {s}", .{symbolNameWindows.?}), {});
+                    try glProcs.put(step.owner.allocator, self.step.owner.fmt("pub var {s}", .{symbolNameWindows.?}), {});
                 }
             }
         } else for (self.libNames) |selfLibName| {
             if (std.mem.indexOf(u8, libName.?, selfLibName) != null) {
                 for (self.symbolPrefixes) |prefix| { // macOS symbols are prefixed with underscore
                     if (std.mem.startsWith(u8, if (self.target == .macos) symbolNameUnix.?[1..] else symbolNameUnix.?, prefix)) {
-                        try glProcs.put(self.step.owner.fmt("pub var {s}", .{symbolNameUnix.?}), {});
+                        try glProcs.put(step.owner.allocator, self.step.owner.fmt("pub var {s}", .{symbolNameUnix.?}), {});
                     }
                 }
             }
         }
     }
-    try glProcs.put("", {});
+    try glProcs.put(step.owner.allocator, "", {});
     const output = try std.mem.join(step.owner.allocator, ":?*const anyopaque = undefined;\n", glProcs.keys());
     // This is more or less copied from Options step.
     const basename = "procs.zig";

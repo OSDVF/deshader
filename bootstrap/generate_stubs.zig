@@ -15,10 +15,12 @@
 
 const std = @import("std");
 
-pub fn main() !void {
+pub fn main(init: std.process.Init) !void {
     const allocator = std.heap.page_allocator;
-    const file = std.io.getStdOut();
-    try generateStubs(allocator, file);
+    var stdout_buf: [1024]u8 = undefined;
+    var stdout_writer = std.Io.File.stdout().writer(init.io, &stdout_buf);
+    const stdout: *std.Io.Writer = &stdout_writer.interface;
+    try generateStubs(allocator, stdout, false);
 }
 
 pub const GenerateStubsStep = struct {
@@ -68,7 +70,7 @@ pub const GenerateStubsStep = struct {
 /// # Errors
 ///
 /// The function returns an error if there is an issue with parsing the main.zig file or writing to the output file.
-pub fn generateStubs(allocator: std.mem.Allocator, output: std.fs.File, short_names: bool) !void {
+pub fn generateStubs(allocator: std.mem.Allocator, output: *std.Io.Writer, short_names: bool) !void {
     const stubs_start = "#STUBS START HERE";
     // Struct decalrations
     inline for (.{
@@ -81,6 +83,7 @@ pub fn generateStubs(allocator: std.mem.Allocator, output: std.fs.File, short_na
         } else {
             try output.writeAll(content);
         }
+        output.flush();
     }
 
     // Function declarations

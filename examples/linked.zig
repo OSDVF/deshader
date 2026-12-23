@@ -1,9 +1,11 @@
 const std = @import("std");
 const deshader = @import("deshader");
 
-pub fn main() !void {
+pub fn main(init: std.process.Init) !void {
     std.log.info("Showing Deshader Library version from Zig", .{});
-    const stdout = std.io.getStdOut();
+    var stdout_buf: [1024]u8 = undefined;
+    var stdout_writer = std.Io.File.stdout().writer(init.io, &stdout_buf);
+    const stdout: *std.Io.Writer = &stdout_writer.interface;
 
     // SAFETY: assigned by deshader.version()
     var version: [*:0]const u8 = undefined;

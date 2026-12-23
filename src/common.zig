@@ -49,6 +49,8 @@ pub const GPA = std.heap.GeneralPurposeAllocator(if (options.memory_safety) |fra
 pub var gpa = GPA.init;
 /// SAFETY: assigned in `init()`
 pub var allocator: std.mem.Allocator = undefined;
+/// SAFETY: assigned in `init()`
+pub var io: std.Io = undefined;
 pub var initialized = false;
 var self_exe: ?String = null;
 pub const env_prefix = "DESHADER_";
@@ -69,10 +71,14 @@ pub const null_trace = std.builtin.StackTrace{
     .instruction_addresses = &.{},
 };
 
+var threaded: std.Io.Threaded = undefined;
+
 pub fn init() !void {
     if (!initialized) {
         allocator = gpa.allocator();
         try env.init(allocator);
+        threaded = std.Io.Threaded.init(allocator, .{});
+        io = threaded.io();
         initialized = true;
     }
 }
@@ -83,6 +89,7 @@ pub fn deinit() void {
     }
     if (initialized) {
         _ = env.deinit();
+        threaded.deinit();
         _ = gpa.deinit();
         initialized = false;
     }
