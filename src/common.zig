@@ -25,14 +25,7 @@ pub const Waiter = @import("common/waiter.zig").Waiter;
 pub const C = @import("common/c.zig").c;
 pub const types = @import("common/types.zig");
 
-const c = @cImport({
-    if (builtin.os.tag == .windows) {
-        @cInclude("windows.h");
-        @cInclude("libloaderapi.h");
-    } else if (builtin.os.tag == .linux) {
-        @cInclude("link.h");
-    } else @cInclude("dlfcn.h");
-});
+const c = @import("c_sys");
 
 pub const log = logging.DeshaderLog;
 
@@ -40,7 +33,7 @@ const String = []const u8;
 const CString = [*:0]const u8;
 const ZString = [:0]const u8;
 
-pub const GPA = std.heap.GeneralPurposeAllocator(if (options.memory_safety) |frames| .{
+pub const GPA = std.heap.DebugAllocator(if (options.memory_safety) |frames| .{
     .stack_trace_frames = frames,
 } else .{
     .safety = false,
@@ -52,6 +45,11 @@ pub var allocator: std.mem.Allocator = undefined;
 /// SAFETY: assigned in `init()`
 pub var io: std.Io = undefined;
 pub var initialized = false;
+
+/// Current wall-clock time in milliseconds since the epoch.
+pub fn milliTimestamp() i64 {
+    return std.Io.Clock.real.now(io).toMilliseconds();
+}
 var self_exe: ?String = null;
 pub const env_prefix = "DESHADER_";
 pub const default_editor_port = "8080";
@@ -199,12 +197,12 @@ pub fn copyForwardsZ(comptime T: type, dest: []T, source: [*]const T, source_len
 
 /// Spawns a short-lived server to check for port availability
 pub fn isPortFree(address: ?String, port: u16) !bool {
-    var check = try std.net.Address.parseIp4(address orelse "0.0.0.0", port);
-    var server = check.listen(.{}) catch |err| switch (err) {
+    const check = try std.Io.net.IpAddress.parseIp4(address orelse "0.0.0.0", port);
+    var server = check.listen(io, .{}) catch |err| switch (err) {
         error.AddressInUse => return false,
         else => return err,
     };
-    server.deinit();
+    server.deinit(io);
     return true;
 }
 
@@ -229,7 +227,7 @@ pub fn selfDllPathAlloc(a: std.mem.Allocator, concat_with: String) !String {
         if (c.GetModuleHandleExW(c.GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS |
             c.GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT, @ptrCast(&options.version), &hm) != 0)
         {
-            var path: [std.fs.max_path_bytes]u8 = undefined;
+            var path: [std.Io.Dir.max_path_bytes]u8 = undefined;
             const length = c.GetModuleFileNameA(hm, &path, std.fs.max_path_bytes);
             if (length == 0) {
                 return std.os.windows.unexpectedError(std.os.windows.kernel32.GetLastError());
@@ -261,7 +259,7 @@ pub fn selfExePath() !String {
     if (self_exe) |path| {
         return path;
     }
-    self_exe = try process.selfExePath(allocator);
+    self_exe = try process.selfExePath(io, allocator);
     return self_exe.?;
 }
 
@@ -298,35 +296,36 @@ pub fn getFullPath(alloc: std.mem.Allocator, path: String) !ZString {
         }
         return try std.unicode.wtf16LeToWtf8AllocZ(alloc, buffer[0..length]);
     } else {
-        var buffer: [std.fs.max_path_bytes]u8 = undefined;
-        const out = try std.fs.cwd().realpath(path, &buffer);
-        return try alloc.dupeZ(u8, out);
+        var buffer: [std.Io.Dir.max_path_bytes]u8 = undefined;
+        const len = try std.Io.Dir.cwd().realPathFile(io, path, &buffer);
+        return try alloc.dupeSentinel(u8, buffer[0..len], 0);
     }
 }
 
 pub fn readLinkAbsolute(alloc: std.mem.Allocator, path: String) !String {
-    var buffer: [std.fs.max_path_bytes]u8 = undefined;
-    return alloc.dupe(u8, try std.fs.readLinkAbsolute(path, &buffer));
+    var buffer: [std.Io.Dir.max_path_bytes]u8 = undefined;
+    const len = try std.Io.Dir.readLinkAbsolute(io, path, &buffer);
+    return alloc.dupe(u8, buffer[0..len]);
 }
 
 /// Handles WINE workaround
-pub fn symlinkOrCopy(cwd: std.fs.Dir, target_path: String, symlink_path: String) !void {
+pub fn symlinkOrCopy(cwd: std.Io.Dir, target_path: String, symlink_path: String) !void {
     (blk: {
         if (env.get("WINELOADER") != null) {
             break :blk error.Wine;
         }
-        break :blk cwd.symLink(target_path, symlink_path, .{});
+        break :blk cwd.symLink(io, target_path, symlink_path, .{});
     }) catch |err| {
-        if (err == error.Unexpected or err == error.Wine or err == error.PathAlreadyExists) {
+        if (err == error.PathAlreadyExists or @errorName(err).len == "Wine".len) {
             // Workaround for Wine bugs
-            if (cwd.updateFile(target_path, cwd, symlink_path, .{})) |status| {
+            if (cwd.updateFile(io, target_path, cwd, symlink_path, .{})) |status| {
                 if (status == .stale) {
                     log.info("Copied from {s} to {s}", .{ target_path, symlink_path });
                 } else {
                     log.debug("{s} is still fresh.", .{symlink_path});
                 }
             } else |_| {
-                try cwd.copyFile(target_path, cwd, symlink_path, .{});
+                try cwd.copyFile(target_path, cwd, symlink_path, io, .{});
             }
         } else {
             return err;
@@ -494,7 +493,7 @@ pub fn VariableArray(comptime T: type, comptime max_length: comptime_int) type {
                     inline for (data, 0..) |entry, i| {
                         this.raw[i] = entry;
                     }
-                    this.len = s.fields.len;
+                    this.len = s.field_types.len;
                 },
                 else => {
                     @compileError("VariableArray only supports tuples or slice initializers (tried to use " ++ @typeName(@TypeOf(data)) ++ ")");

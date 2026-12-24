@@ -168,7 +168,7 @@ pub fn responses(channels: *Processor.ProgramChannels) ?*Responses {
 }
 
 fn writePrimitive(
-    writer: std.ArrayListUnmanaged(u8).Writer,
+    writer: *std.Io.Writer,
     variable: String,
     primitive: sema.Type.Normal.Primitive,
     m: ?*const MultiIndexer,
@@ -205,7 +205,7 @@ fn writePrimitive(
 }
 
 fn writeComponent(
-    writer: std.ArrayListUnmanaged(u8).Writer,
+    writer: *std.Io.Writer,
     variable: String,
     primitive: sema.Type.Normal.Primitive,
     m: MultiIndexer,
@@ -253,7 +253,7 @@ fn writeComponent(
 /// Returns true if the variable write command was issued successfully.
 /// Returns false if the storage is full and the variable could not be written.
 fn writeVariable(
-    writer: std.ArrayListUnmanaged(u8).Writer,
+    writer: *std.Io.Writer,
     name: String,
     @"type": sema.Type,
     resp: *Responses,
@@ -377,7 +377,8 @@ pub fn finally(processor: *Processor) anyerror!void {
             const a = processor.arena.allocator();
             // does not need to be deinited when using processor arena
             var command = std.ArrayListUnmanaged(u8).empty;
-            var writer = command.writer(a);
+            var command_writer: std.Io.Writer.Allocating = .fromArrayList(a, &command);
+            const writer = &command_writer.writer;
 
             // The shader will write the variables from this scope if it was requested.
             // At the end each frame will be written at the correct point - checking the value of the step counter
@@ -401,6 +402,7 @@ pub fn finally(processor: *Processor) anyerror!void {
                 try writer.writeByte('}');
             }
 
+            command = command_writer.toArrayList();
             try processor.insertHead(command.items, step_span.start);
             if (step.wrapped) |_| {
                 try processor.insertTail(")", step_span.end, 0);

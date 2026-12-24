@@ -44,10 +44,7 @@ const commands = @import("../commands.zig");
 const Processor = @import("processor.zig");
 const ArrayBufMap = @import("../common/array_buf_map.zig").ArrayBufMap;
 
-const glslang = @cImport({
-    @cInclude("glslang/Include/glslang_c_interface.h");
-    @cInclude("glslang/Public/resource_limits_c.h");
-});
+const glslang = @import("c_glslang");
 
 const String = []const u8;
 const CString = [*:0]const u8;
@@ -213,7 +210,7 @@ pub fn getOrAddService(context: *const BackendContext, allocator: std.mem.Alloca
     const new = try allocator.create(Service);
     result.value_ptr.* = new;
 
-    const thr_name = try common.process.getSelfThreadName(allocator);
+    const thr_name = try common.process.getSelfThreadName(common.io, allocator);
     defer allocator.free(thr_name);
     const name = try std.fmt.allocPrint(allocator, "{s}-{d}", .{ thr_name, services.count() });
     try services_by_name.put(allocator, name, new);
@@ -404,7 +401,7 @@ pub const ServiceLocator = struct {
     ///
     /// Returns `null` for root
     pub fn parse(path: String) !?ServiceLocator {
-        var it = try std.fs.path.ComponentIterator(.posix, u8).init(path);
+        var it = std.fs.path.ComponentIterator(.posix, u8).init(path);
         if (it.first()) |service_compound| {
             if (services_by_name.get(service_compound.name)) |service| {
                 if (it.peekNext()) |_| {
@@ -571,7 +568,7 @@ pub fn mapPhysicalToVirtual(service: *@This(), physical: String, virtual: Resour
 /// Actually checks if the path exists in real filesystem
 pub fn resolvePhysicalByVirtual(service: *@This(), virtual: ResourceLocator) !?CString {
     // Get the virtual directory
-    var stack = std.ArrayListUnmanaged(VirtualDir){};
+    var stack = std.ArrayListUnmanaged(VirtualDir).empty;
     var virtual_dir = service.getDirByLocator(virtual) catch |err|
         if (err == error.TagExists)
             try (try service.getResourcesByLocator(virtual)).firstParent()
@@ -585,7 +582,7 @@ pub fn resolvePhysicalByVirtual(service: *@This(), virtual: ResourceLocator) !?C
             virtual_dir = p;
             physical = p.physical().*;
             const path = try getPathFromStack(service.allocator, stack, physical orelse continue);
-            std.fs.cwd().accessZ(path, .{}) catch |err| switch (err) {
+            std.Io.Dir.cwd().access(common.io, path, .{}) catch |err| switch (err) {
                 error.FileNotFound, error.BadPathName => {
                     defer service.allocator.free(path);
                     // try next parent
@@ -601,7 +598,7 @@ pub fn resolvePhysicalByVirtual(service: *@This(), virtual: ResourceLocator) !?C
 }
 
 fn getPathFromStack(allocator: std.mem.Allocator, stack: std.ArrayListUnmanaged(VirtualDir), root: String) !ZString {
-    var path = std.ArrayListUnmanaged(u8){};
+    var path = std.ArrayListUnmanaged(u8).empty;
     try path.appendSlice(allocator, root);
     for (stack.items) |i| {
         try path.append(allocator, '/');
@@ -643,14 +640,18 @@ pub fn removeWorkspacePath(service: *@This(), real: String, virtual: ?ResourceLo
 }
 
 const DirOrFile = union(enum) {
-    Dir: std.fs.Dir,
-    File: std.fs.File,
+    Dir: std.Io.Dir,
+    File: std.Io.File,
 };
 
-fn openDirOrFile(parent: std.fs.Dir, name: String) !DirOrFile {
-    if (parent.openFile(name, .{})) |file| {
+fn logPragmaError(err: @import("args").Error) anyerror!void {
+    log.info("Pragma parsing: {} at {s}", .{ err.kind, err.option });
+}
+
+fn openDirOrFile(parent: std.Io.Dir, name: String) !DirOrFile {
+    if (parent.openFile(common.io, name, .{})) |file| {
         return .{ .File = file };
-    } else |_| if (parent.openDir(name, .{})) |dir| {
+    } else |_| if (parent.openDir(common.io, name, .{})) |dir| {
         return .{ .Dir = dir };
     } else |_| {
         return error.TargetNotFound;
@@ -705,23 +706,23 @@ fn statStorage(
                 if (last_was_dir) {
                     const v_stat = dir.stat;
                     if (dir.physical) |physical| {
-                        var physical_dir = try std.fs.openDirAbsolute(physical, .{});
-                        defer physical_dir.close();
+                        var physical_dir = try std.Io.Dir.openDirAbsolute(common.io, physical, .{});
+                        defer physical_dir.close(common.io);
                         // traverse physical directory tree
                         while (path_it.next()) |part| {
                             switch (try openDirOrFile(physical_dir, part)) {
                                 .File => |file| { // NOTE: silently follows physical symlinks
-                                    const f_stat = try file.stat();
+                                    const f_stat = try file.stat(common.io);
                                     return storage.StatPayload.fromPhysical(f_stat, storage.FileType.File);
                                 },
                                 .Dir => |p_dir| {
                                     if (path_it.peek() == null) {
                                         return storage.StatPayload.fromPhysical(
-                                            try p_dir.stat(),
+                                            try p_dir.stat(common.io),
                                             storage.FileType.Directory,
                                         );
                                     }
-                                    physical_dir.close();
+                                    physical_dir.close(common.io);
                                     physical_dir = p_dir;
                                 },
                             }
@@ -1312,7 +1313,7 @@ pub const Shader = struct {
 
         /// Updates the 'accessed' time on the .insturmented "file"
         pub fn instrumentedSourceAlloc(self: *@This(), service: *Service) !?CString {
-            if (self.instrumented) |i| return try self.allocator.dupeZ(u8, i);
+            if (self.instrumented) |i| return try self.allocator.dupeSentinel(u8, i, 0);
             if (self.currentSourceHost) |currentSource| {
                 if (currentSource(service.toOpaque(), self.context, self.ref.toInt(), null, 0)) |source| {
                     return source;
@@ -1332,7 +1333,7 @@ pub const Shader = struct {
             var instruments_scoped = std.EnumMap(analyzer.parse.Tag, std.ArrayListUnmanaged(Processor.Instrument)){};
             for (service.instruments_scoped.items) |instr| {
                 const entry: *std.ArrayListUnmanaged(Processor.Instrument) = instruments_scoped.getPtr(instr.tag.?) orelse blk: {
-                    instruments_scoped.put(instr.tag.?, std.ArrayListUnmanaged(Processor.Instrument){});
+                    instruments_scoped.put(instr.tag.?, std.ArrayListUnmanaged(Processor.Instrument).empty);
                     break :blk instruments_scoped.getPtr(instr.tag.?).?;
                 };
                 try entry.append(service.allocator, instr);
@@ -1443,6 +1444,12 @@ pub const Shader = struct {
                     .forward_compatible = @intFromBool(false),
                     .messages = glslang.GLSLANG_MSG_DEFAULT_BIT | glslang.GLSLANG_MSG_ONLY_PREPROCESSOR_BIT,
                     .resource = glslang.glslang_default_resource(),
+                    .callbacks = .{
+                        .include_system = null,
+                        .include_local = null,
+                        .free_include_result = null,
+                    },
+                    .callbacks_ctx = null,
                 };
                 const shader = glslang.glslang_shader_create(&input) orelse return error.GLSLang;
                 defer glslang.glslang_shader_delete(shader);
@@ -1533,7 +1540,7 @@ pub const Shader = struct {
                 var has_paths = false;
                 for (parts, 0..) |*part, i| {
                     const source = part.getSource();
-                    sources[i] = try allocator.dupeZ(u8, source orelse "");
+                    sources[i] = try allocator.dupeSentinel(u8, source orelse "", 0);
                     lengths[i] = if (source) |s| s.len else 0;
                     paths[i] = if (part.tag) |t| blk: {
                         has_paths = true;
@@ -1652,7 +1659,7 @@ pub const Shader = struct {
                 .sources = blk: {
                     var sources = try allocator.alloc(CString, self.parts.items.len);
                     for (self.parts.items, 0..) |*part, i| {
-                        sources[i] = try allocator.dupeZ(u8, part.getSource() orelse "");
+                        sources[i] = try allocator.dupeSentinel(u8, part.getSource() orelse "", 0);
                     }
                     break :blk sources.ptr;
                 },
@@ -1720,24 +1727,18 @@ pub const Shader = struct {
 
             pub fn format(
                 self: @This(),
-                comptime fmt_str: []const u8,
-                _: std.fmt.FormatOptions,
-                writer: anytype,
-            ) !void {
-                if (comptime std.mem.eql(u8, fmt_str, "name")) {
-                    if (self.source.tag) |t| {
-                        try writer.writeAll(t.name);
-                    } else {
-                        try writer.print(
-                            "{}{s}",
-                            .{
-                                storage.Locator(Shader.SourcePart).PartRef{ .ref = self.source.stage.ref, .part = self.part_index },
-                                self.source.toExtension(),
-                            },
-                        );
-                    }
+                writer: *std.Io.Writer,
+            ) std.Io.Writer.Error!void {
+                if (self.source.tag) |t| {
+                    try writer.writeAll(t.name);
                 } else {
-                    @compileError("Unknown format string for Shader.SourcePart.WithIndex: {" ++ fmt_str ++ "}");
+                    try writer.print(
+                        "{}{s}",
+                        .{
+                            storage.Locator(Shader.SourcePart).PartRef{ .ref = self.source.stage.ref, .part = self.part_index },
+                            self.source.toExtension(),
+                        },
+                    );
                 }
             }
         };
@@ -2343,9 +2344,9 @@ pub const Shader = struct {
             meta: String,
             result: *std.ArrayListUnmanaged(CString),
         ) !void {
-            return result.append(allocator, try std.fmt.allocPrintZ(
+            return result.append(allocator, try std.fmt.allocPrintSentinel(
                 allocator,
-                "{s}{s}{s}{name}{s}{s}{s}",
+                "{s}{s}{s}{}{s}{s}{s}",
                 .{
                     if (prepend.len == 0)
                         prepend
@@ -2362,6 +2363,7 @@ pub const Shader = struct {
                     meta,
                     nested_postfix orelse "",
                 },
+                0,
             ));
         }
 
@@ -2748,7 +2750,7 @@ fn scanForPragmaDeshader(service: *Service, shader: *Shader.SourcePart, index: u
         var pragma_found: usize = std.math.maxInt(usize);
         var comment_found: usize = std.math.maxInt(usize);
         const pragma_text = "#pragma deshader";
-        if (std.ascii.indexOfIgnoreCase(line, pragma_text)) |i| {
+        if (std.ascii.findIgnoreCase(line, pragma_text)) |i| {
             pragma_found = i;
         }
         if (std.mem.indexOf(u8, line, "/*")) |i| {
@@ -2772,14 +2774,12 @@ fn scanForPragmaDeshader(service: *Service, shader: *Shader.SourcePart, index: u
                 while (line[arg_iter.i] == ' ' or line[arg_iter.i] == '\t') {
                     arg_iter.i += 1;
                 }
-                var ec = argsm.ErrorCollection.init(common.allocator);
-                defer ec.deinit();
                 if (argsm.parseWithVerb(
                     struct {},
                     Pragmas,
                     &arg_iter,
                     common.allocator,
-                    argsm.ErrorHandling{ .collect = &ec },
+                    argsm.ErrorHandling{ .forward = &logPragmaError },
                 )) |opts| {
                     defer opts.deinit();
                     if (opts.verb) |v| {
@@ -2844,9 +2844,6 @@ fn scanForPragmaDeshader(service: *Service, shader: *Shader.SourcePart, index: u
                 } else |err| {
                     log.warn("Failed to parse pragma in shader source: {s}, because of {}", .{ line, err });
                 }
-                for (ec.errors()) |err| {
-                    log.info("Pragma parsing: {} at {s}", .{ err.kind, err.option });
-                }
             } else {
                 log.debug(
                     "Ignoring pragma in shader source: {s}, because is at {d} and comment at {d}, block: {any}",
@@ -2896,7 +2893,7 @@ pub fn sourceContext(service: *Service, ref: u64, source_index: usize, context: 
 pub fn saveSource(service: *Service, locator: ResourceLocator, new: String, compile: bool, link: bool) !void {
     const shader = try service.getSourceByRLocator(locator);
 
-    const newZ = try shader.stage.allocator.dupeZ(u8, new);
+    const newZ = try shader.stage.allocator.dupeSentinel(u8, new, 0);
     defer shader.stage.allocator.free(newZ);
     // TODO more effective than getting it twice
     const index = common.indexOfSliceMember(Shader.SourcePart, shader.stage.parts.items, shader).?;
@@ -3063,7 +3060,7 @@ pub const default_instruments = blk: {
     var count = 0;
 
     for (std.meta.declarations(instruments)) |decl| {
-        const instr_def = @field(instruments, decl.name);
+        const instr_def = @field(instruments, decl);
         if (@typeInfo(instr_def) == .@"struct" and @hasDecl(instr_def, "id")) {
             count += 1;
         }
@@ -3072,7 +3069,7 @@ pub const default_instruments = blk: {
     var i = 0;
     var scoped_instruments = std.EnumMap(analyzer.parse.Tag, []const Processor.Instrument){};
     for (std.meta.declarations(instruments)) |decl| {
-        const instr_def = @field(instruments, decl.name);
+        const instr_def = @field(instruments, decl);
         if (@typeInfo(instr_def) != .@"struct" or !@hasDecl(instr_def, "id")) {
             //probabaly not an instrument definition
             continue;

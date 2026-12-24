@@ -88,7 +88,7 @@ pub fn stackTrace(allocator: std.mem.Allocator, args: debug.StackTraceArguments)
     const levels = args.levels orelse 1;
     const start_frame = args.startFrame orelse 0;
 
-    var result = std.ArrayListUnmanaged(debug.StackFrame){};
+    var result = std.ArrayListUnmanaged(debug.StackFrame).empty;
     const locator = frontend.Running.Locator.parse(args.threadId);
     const service = try locator.service();
 

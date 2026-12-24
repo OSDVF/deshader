@@ -14,7 +14,6 @@
 // along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 const std = @import("std");
-const StringArrayHashMap = std.StringArrayHashMap;
 const mem = std.mem;
 const Allocator = mem.Allocator;
 
@@ -22,14 +21,15 @@ const Allocator = mem.Allocator;
 pub fn ArrayBufMap(comptime Payload: type) type {
     return struct {
         hash_map: BufMapHashMap,
+        allocator: Allocator,
 
-        const BufMapHashMap = StringArrayHashMap(Payload);
+        const BufMapHashMap = std.array_hash_map.String(Payload);
 
         /// Create a ArrayBufMap backed by a specific allocator.
         /// That allocator will be used for both backing allocations
         /// and string deduplication.
         pub fn init(allocator: Allocator) @This() {
-            return .{ .hash_map = BufMapHashMap.init(allocator) };
+            return .{ .hash_map = .empty, .allocator = allocator };
         }
 
         /// Free the backing storage of the map, as well as all
@@ -40,7 +40,7 @@ pub fn ArrayBufMap(comptime Payload: type) type {
                 self.free(entry.key_ptr.*);
             }
 
-            self.hash_map.deinit();
+            self.hash_map.deinit(self.allocator);
         }
 
         pub fn clearAndFree(self: *@This()) void {
@@ -49,7 +49,7 @@ pub fn ArrayBufMap(comptime Payload: type) type {
                 self.free(entry.key_ptr.*);
             }
 
-            self.hash_map.clearAndFree();
+            self.hash_map.clearAndFree(self.allocator);
         }
 
         pub fn clearRetainingCapacity(self: *@This()) void {
@@ -65,7 +65,7 @@ pub fn ArrayBufMap(comptime Payload: type) type {
         /// than being copied.
         /// If `putMove` fails, the ownership of key and value does not transfer.
         pub fn putMove(self: *@This(), key: []u8, value: Payload) !void {
-            const get_or_put = try self.hash_map.getOrPut(key);
+            const get_or_put = try self.hash_map.getOrPut(self.allocator, key);
             if (get_or_put.found_existing) {
                 self.free(get_or_put.key_ptr.*);
                 get_or_put.key_ptr.* = key;
@@ -75,11 +75,11 @@ pub fn ArrayBufMap(comptime Payload: type) type {
 
         /// `key` and `value` are copied into the ArrayBufMap.
         pub fn put(self: *@This(), key: []const u8, value: Payload) !void {
-            _ = self.putGetEntry(key, value);
+            _ = try self.putGetEntry(key, value);
         }
 
         pub fn putGetEntry(self: *@This(), key: []const u8, value: Payload) !BufMapHashMap.Entry {
-            const get_or_put = try self.hash_map.getOrPut(key);
+            const get_or_put = try self.hash_map.getOrPut(self.allocator, key);
             if (!get_or_put.found_existing) {
                 get_or_put.key_ptr.* = self.copy(key) catch |err| {
                     _ = self.hash_map.swapRemove(key);
@@ -91,7 +91,7 @@ pub fn ArrayBufMap(comptime Payload: type) type {
         }
 
         pub fn getOrPut(self: *@This(), key: []const u8) !BufMapHashMap.GetOrPutResult {
-            const get_or_put = try self.hash_map.getOrPut(key);
+            const get_or_put = try self.hash_map.getOrPut(self.allocator, key);
             if (!get_or_put.found_existing) {
                 get_or_put.key_ptr.* = self.copy(key) catch |err| {
                     _ = self.hash_map.swapRemove(key);
@@ -127,7 +127,7 @@ pub fn ArrayBufMap(comptime Payload: type) type {
         }
 
         /// Returns the number of KV pairs stored in the map.
-        pub fn count(self: @This()) BufMapHashMap.Size {
+        pub fn count(self: @This()) usize {
             return self.hash_map.count();
         }
 
@@ -137,11 +137,11 @@ pub fn ArrayBufMap(comptime Payload: type) type {
         }
 
         fn free(self: @This(), value: []const u8) void {
-            self.hash_map.allocator.free(value);
+            self.allocator.free(value);
         }
 
         fn copy(self: @This(), value: []const u8) ![]u8 {
-            return self.hash_map.allocator.dupe(u8, value);
+            return self.allocator.dupe(u8, value);
         }
     };
 }

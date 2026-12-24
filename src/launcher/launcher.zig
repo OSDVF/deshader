@@ -23,22 +23,7 @@ const common = @import("common");
 
 const path = std.fs.path;
 const String = []const u8;
-const c = @cImport({
-    if (builtin.target.os.tag == .windows) {
-        @cInclude("processthreadsapi.h");
-        @cInclude("libloaderapi.h");
-        @cInclude("windows.h");
-        @cInclude("winuser.h");
-        @cInclude("nfd.h");
-    } else {
-        if (builtin.os.tag == .linux) {
-            @cInclude("gtk/gtk.h");
-        }
-        @cInclude("sys/stat.h"); // for umask
-        @cInclude("dlfcn.h"); // for dlopen
-        @cInclude("unistd.h"); // for setpgid
-    }
-});
+const c = @import("c_launcher");
 
 const log = std.log.scoped(.Launcher);
 const OriginalLibDir: ?String = switch (builtin.os.tag) {
@@ -57,16 +42,16 @@ var yes_to_replace = false;
 var specified_libs_dir: ?String = null;
 var specified_deshader_path: ?String = null;
 
-pub fn main() !u8 {
+pub fn main(init: std.process.Init) !u8 {
     try common.init();
     defer common.deinit();
 
-    var cli_args = try args.parseForCurrentProcess(Args, common.allocator, .print);
+    var cli_args = try args.parseForCurrentProcess(Args, init, .print);
     defer cli_args.deinit();
 
     // Exclude launcher process from deshader interception
     var this_path_from_args = false;
-    const this_path = std.fs.selfExePathAlloc(common.allocator) catch blk: {
+    const this_path = std.process.executablePathAlloc(common.io, common.allocator) catch blk: {
         this_path_from_args = true;
         break :blk cli_args.executable_name.?; //To workaround wine realpath() bug
     };
@@ -100,7 +85,7 @@ pub fn main() !u8 {
         };
     };
 
-    const cwd = std.fs.cwd();
+    const cwd = std.Io.Dir.cwd();
     this_dir = path.dirname(this_path) orelse ".";
 
     yes_to_replace = cli_args.options.replace;
@@ -117,7 +102,9 @@ pub fn main() !u8 {
         return runWithGUI();
     } else {
         if (cli_args.options.help or (!will_show_gui and cli_args.positionals.len == 0)) {
-            try std.io.getStdErr().writer().print(
+            var stderr_buf: [4096]u8 = undefined;
+            var stderr_writer = std.Io.File.stderr().writer(common.io, &stderr_buf);
+            try stderr_writer.interface.print(
                 \\Usage: deshader-run [options] <program> [args...]
                 \\Options:
                 \\  -b, --background        Start Editor server in background (daemon mode)
@@ -136,12 +123,13 @@ pub fn main() !u8 {
                 \\  -y, --replace           Answer yes to all library replacement questions
                 \\
             , .{ common.default_ws_url, common.default_lsp_url });
+            try stderr_writer.interface.flush();
             return 0;
         }
 
         specified_libs_dir = cli_args.options.libs orelse common.env.get(common.env_prefix ++ "LIB_ROOT");
         if (specified_libs_dir) |s| { //convert to realpath
-            specified_libs_dir = try cwd.realpathAlloc(common.allocator, s);
+            specified_libs_dir = try cwd.realPathFileAlloc(common.io, s, common.allocator);
         }
 
         if (cli_args.options.version) {
@@ -152,7 +140,10 @@ pub fn main() !u8 {
                 log.err("Could not find deshaderVersion symbol in the Deshader Library.", .{});
                 return 2;
             };
-            try std.io.getStdOut().writer().print("{s}\n", .{deshaderVersion()});
+            var stdout_buf: [256]u8 = undefined;
+            var stdout_writer = std.Io.File.stdout().writer(common.io, &stdout_buf);
+            try stdout_writer.interface.print("{s}\n", .{deshaderVersion()});
+            try stdout_writer.interface.flush();
             return 0;
         }
 
@@ -190,7 +181,7 @@ pub fn main() !u8 {
                 log.err("Could not parse LSP URL: {s} ({}), using default {s}", .{ lsp, e, common.default_lsp_url });
                 break :fallback std.Uri{ .port = common.default_lsp_port_n, .scheme = "ws" };
             };
-            const h = if (uri.host) |ho| try std.fmt.allocPrint(common.allocator, "{raw}", .{ho}) else null;
+            const h = if (uri.host) |ho| try std.fmt.allocPrint(common.allocator, "{}", .{std.fmt.alt(ho, .formatRaw)}) else null;
             defer if (h) |ho| common.allocator.free(ho);
             const p = uri.port orelse common.default_lsp_port_n;
             if (try common.isPortFree(h, p)) {
@@ -225,12 +216,12 @@ pub fn main() !u8 {
             // Start the target process
             //
 
-            var deshader_path_buffer = try common.allocator.alloc(if (builtin.os.tag == .windows) u16 else u8, std.fs.MAX_NAME_BYTES);
+            var deshader_path_buffer = try common.allocator.alloc(if (builtin.os.tag == .windows) u16 else u8, std.Io.Dir.max_name_bytes);
             defer common.allocator.free(deshader_path_buffer);
             const deshader_path = switch (builtin.os.tag) {
                 .windows => try std.unicode.utf16LeToUtf8Alloc(
                     common.allocator,
-                    try std.os.windows.GetModuleFileNameW(deshader_lib.inner.dll, @ptrCast(deshader_path_buffer), std.fs.max_path_bytes - 1),
+                    try std.os.windows.GetModuleFileNameW(deshader_lib.inner.dll, @ptrCast(deshader_path_buffer), std.Io.Dir.max_path_bytes - 1),
                 ),
                 .linux => resolve: {
                     if (c.dlinfo(deshader_lib.inner.handle, c.RTLD_DI_ORIGIN, @ptrCast(deshader_path_buffer)) != 0) {
@@ -267,7 +258,7 @@ pub fn main() !u8 {
 
             // Run the specified program with deshader
             var realpath_not_working = false;
-            const target_realpath = cwd.realpathAlloc(common.allocator, cli_args.positionals[0]) catch |err| blk: {
+            const target_realpath = cwd.realPathFileAlloc(common.io, cli_args.positionals[0], common.allocator) catch |err| blk: {
                 switch (err) {
                     error.OutOfMemory => return err,
                     error.Unexpected => {
@@ -281,12 +272,11 @@ pub fn main() !u8 {
                 return err;
             };
             defer if (!realpath_not_working) common.allocator.free(target_realpath);
-            var target = std.process.Child.init(cli_args.positionals, common.allocator);
-            target.cwd_dir = if (cli_args.options.directory) |w| if (std.fs.path.isAbsolute(w)) if (std.fs.openDirAbsolute(
-                w,
-                .{ .access_sub_paths = false },
-            ) catch null) |dir| dir else null else null else null;
-            defer if (target.cwd_dir) |*d| d.close();
+            var target = try std.process.spawn(common.io, .{
+                .argv = cli_args.positionals,
+                .cwd = if (cli_args.options.directory) |w| .{ .path = w } else .inherit,
+                .expand_arg0 = .no_expand,
+            });
 
             if (specified_libs_dir orelse OriginalLibDir) |dir| {
                 common.env.set(common.env_prefix ++ "LIB_ROOT", dir);
@@ -328,26 +318,21 @@ pub fn main() !u8 {
             } else {
                 try common.env.appendList(common.env.library_preload, deshader_path);
             }
-            target.env_map = common.env.getMap();
-            target.stderr_behavior = .Inherit;
-            target.stdout_behavior = .Inherit;
-            target.stdin_behavior = .Inherit;
-            try target.spawn();
-            if (builtin.os.tag != .windows) {
-                _ = c.setpgid(target.id, 0); // Put the target in its own process group so all subprocesses will exit with it
+            if (builtin.target.os.tag != .windows) {
+                _ = c.setpgid(target.id.?, 0); // Put the target in its own process group so all subprocesses will exit with it
             }
-            log.info("Launched PID {d}", .{if (builtin.os.tag == .windows) c.GetProcessId(target.id) else target.id});
+            log.info("Launched PID {d}", .{if (builtin.target.os.tag == .windows) c.GetProcessId(target.id.?) else target.id.?});
 
             var running = true;
-            var terminate = std.Thread.Condition{};
-            var terminate_mutex = std.Thread.Mutex{};
+            var terminate: std.Io.Condition = .init;
+            var terminate_mutex: std.Io.Mutex = .init;
             var target_watcher = try std.Thread.spawn(.{}, struct {
-                fn spawn(ch: *std.process.Child, co: *std.Thread.Condition, m: *std.Thread.Mutex, r: *bool) !void {
-                    _ = common.process.wailNoFailReport(ch);
+                fn spawn(ch: *std.process.Child, co: *std.Io.Condition, m: *std.Io.Mutex, r: *bool) !void {
+                    _ = common.process.wailNoFailReport(common.io, ch);
                     r.* = false;
-                    m.lock();
-                    defer m.unlock();
-                    co.broadcast();
+                    m.lockUncancelable(common.io);
+                    defer m.unlock(common.io);
+                    co.broadcast(common.io);
                 }
             }.spawn, .{ &target, &terminate, &terminate_mutex, &running });
 
@@ -358,17 +343,19 @@ pub fn main() !u8 {
             controller_thread.detach();
 
             // Wait for the target to finish or for the user to request termination
-            terminate_mutex.lock();
-            defer terminate_mutex.unlock();
-            terminate.wait(&terminate_mutex);
+            terminate_mutex.lockUncancelable(common.io);
+            defer terminate_mutex.unlock(common.io);
+            terminate.wait(common.io, &terminate_mutex) catch |err| switch (err) {
+                error.Canceled => unreachable,
+            };
 
             if (running) { // If the target is still running (termination was requested), kill it
-                if (builtin.os.tag == .windows) {
-                    _ = try target.kill();
+                if (builtin.target.os.tag == .windows) {
+                    target.kill(common.io);
                 } else {
-                    try std.posix.kill(-target.id, std.posix.SIG.TERM); // Kill the entire process group
-                    std.time.sleep(std.time.ns_per_ms * 200); // Wait for the target to exit
-                    std.posix.kill(-target.id, std.posix.SIG.KILL) catch {};
+                    try std.posix.kill(-target.id.?, std.posix.SIG.TERM); // Kill the entire process group
+                    std.Io.Clock.Duration.sleep(.{ .raw = .fromMilliseconds(200), .clock = .awake }, common.io) catch {}; // Wait for the target to exit
+                    std.posix.kill(-target.id.?, std.posix.SIG.KILL) catch {};
                 }
             }
         }
@@ -410,8 +397,8 @@ pub fn main() !u8 {
     return 0;
 }
 
-fn symlinkLibToLib(cwd: std.fs.Dir, target_path: String, symlink_dir: String, dll_name: String, yes: bool) !void {
-    var buffer: [std.fs.max_path_bytes]u8 = undefined;
+fn symlinkLibToLib(cwd: std.Io.Dir, target_path: String, symlink_dir: String, dll_name: String, yes: bool) !void {
+    var buffer: [std.Io.Dir.max_path_bytes]u8 = undefined;
     const symlink_path = try path.join(common.allocator, &[_]String{ symlink_dir, dll_name });
     defer common.allocator.free(symlink_path);
 
@@ -498,7 +485,7 @@ const SearchPaths = struct {
                 &.{ specified_deshader_path orelse return self.nextAlloc(), options.deshaderLibName },
             ), // DESHADER_LIB as directory
             2 => { // libdeshader.so in cwd
-                if (std.fs.cwd().access(options.deshaderLibName, .{})) {
+                if (std.Io.Dir.cwd().access(common.io, options.deshaderLibName, .{})) {
                     return try common.getFullPath(common.allocator, options.deshaderLibName);
                 } else |_| {
                     return self.nextAlloc();
@@ -583,20 +570,21 @@ const Args = struct {
 };
 
 fn controller(
-    condition: ?*std.Thread.Condition,
-    mutex: ?*std.Thread.Mutex,
+    condition: ?*std.Io.Condition,
+    mutex: ?*std.Io.Mutex,
     run: ?*bool,
     cli: args.ParseArgsResult(Args, null),
 ) !void {
-    var stdin = std.io.getStdIn().reader();
-    var buffer: [1024]u8 = undefined;
+    var stdin_buffer: [1024]u8 = undefined;
+    var stdin_file = std.Io.File.stdin();
+    var stdin_reader = stdin_file.reader(common.io, &stdin_buffer);
     while (run == null or run.?.*) {
-        const n = try stdin.readUntilDelimiter(&buffer, '\n');
+        const n = try stdin_reader.interface.takeDelimiterExclusive('\n');
         if (std.ascii.eqlIgnoreCase(n, "q")) {
             if (mutex) |m| {
-                m.lock();
-                defer m.unlock();
-                if (condition) |con| con.broadcast();
+                m.lockUncancelable(common.io);
+                defer m.unlock(common.io);
+                if (condition) |con| con.broadcast(common.io);
             }
             gui.serverStop() catch {};
             gui.editorTerminate() catch {};
@@ -604,13 +592,16 @@ fn controller(
         } else if (std.ascii.eqlIgnoreCase(n, "e")) {
             gui.editorShow(cli.options.port.?, cli.options.commands, cli.options.lsp) catch {};
         } else {
-            try std.io.getStdErr().writeAll(
+            var stderr_buffer: [1024]u8 = undefined;
+            var stderr_writer = std.Io.File.stderr().writer(common.io, &stderr_buffer);
+            try stderr_writer.interface.writeAll(
                 \\Commands:
                 \\  q - Quit
                 \\  e - Show Editor
                 \\  h - Show this help
                 \\
             );
+            try stderr_writer.interface.flush();
         }
     }
 }

@@ -336,8 +336,9 @@ pub fn guard(
 
 fn generateConstructor(processor: *Processor, user_type: sema.Scope.Fields, context: *Processor.TraverseContext) !String {
     var constructor = std.ArrayListUnmanaged(u8).empty;
-    errdefer constructor.deinit(processor.config.allocator);
-    var writer = constructor.writer(processor.config.allocator);
+    var constructor_writer: std.Io.Writer.Allocating = .fromArrayList(processor.config.allocator, &constructor);
+    errdefer constructor_writer.deinit();
+    const writer = &constructor_writer.writer;
 
     const fields = user_type.values();
     for (fields, 0..) |field, i| {
@@ -346,6 +347,7 @@ fn generateConstructor(processor: *Processor, user_type: sema.Scope.Fields, cont
         if (i < fields.len - 1)
             try writer.writeByte(',');
     }
+    constructor = constructor_writer.toArrayList();
     return constructor.toOwnedSlice(processor.arena.allocator());
 }
 
@@ -427,7 +429,7 @@ pub fn addGuardsRecursive(
     processor: *Processor,
     func: Processor.TraverseContext.Function,
     context: *Processor.TraverseContext,
-) (std.mem.Allocator.Error || Error || Processor.Error)!usize {
+) !usize {
     const tree = processor.parsed.tree;
     const source = processor.config.source;
     // find references (function calls) to this function
@@ -442,7 +444,7 @@ pub fn addGuardsRecursive(
         var innermost_statement_span: ?analyzer.parse.Span = null;
         var in_condition_list = false;
 
-        var branches = std.ArrayListUnmanaged(Processor.NodeId){};
+        var branches = std.ArrayListUnmanaged(Processor.NodeId).empty;
         defer branches.deinit(processor.config.allocator);
 
         // walk up the tree bottom-up to find the caller function and innermost statement
@@ -589,7 +591,7 @@ const StepStorageName = struct {
     pub fn format(self: @This(), comptime _: []const u8, _: std.fmt.FormatOptions, writer: anytype) !void {
         const step_storage = self.processor.outChannel(id).?;
         switch (step_storage.location) {
-            .buffer => |_| try writer.writeAll(hit_storage),
+            .buffer => try writer.writeAll(hit_storage),
             .interface => |i| if (self.processor.parsed.version >= 130 or !self.processor.config.stage_type.isFragment()) //
                 try writer.writeAll(hit_storage) // will be the step counter
             else
@@ -868,13 +870,15 @@ fn preprocessPart(
         } else {
             // insert the marker _step_(id, wrapped_code) into the line
             const global_id = step_offset + index;
-            const writer = marked.writer(allocator);
+            var marked_writer: std.Io.Writer.Allocating = .fromArrayList(allocator, marked);
+            const writer = &marked_writer.writer;
             if (wrap > 0) {
                 try writer.print(" {s}({d},{s}) ", .{ step_identifier, global_id, part_source[offset .. offset + wrap] });
             } else {
                 // note the spaces
                 try writer.print(" {s}({d}) ", .{ step_identifier, global_id });
             }
+            marked.* = marked_writer.toArrayList();
             prev_offset = offset + wrap;
         }
     }

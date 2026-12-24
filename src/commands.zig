@@ -222,7 +222,7 @@ pub const Config = struct {
     host: String,
     port: u16,
 };
-const json_options = std.json.StringifyOptions{ .whitespace = .minified, .emit_null_optional_fields = false };
+const json_options = std.json.Stringify.Options{ .whitespace = .minified, .emit_null_optional_fields = false };
 
 // various command providers
 http: ?*Provider = null,
@@ -230,17 +230,17 @@ http: ?*Provider = null,
 // SAFETY: private variable assigned in the `start()` function
 ws: std.ArrayList(*websocket.Conn) = undefined,
 
-ws_configs: std.ArrayListUnmanaged(websocket.Config) = .{},
+ws_configs: std.ArrayListUnmanaged(websocket.Config) = .empty,
 
 provide_thread: ?std.Thread = null,
 websocket_thread: ?std.Thread = null,
 // SAFETY: private variable assigned in the `start()` function
 provider_arena: std.heap.ArenaAllocator = undefined,
 secure: bool = false, //TODO use SSL
-break_mutex: std.Thread.Mutex = .{},
+break_mutex: std.Io.Mutex = .init,
 // TODO: externalize the break functionality and combine with Waiter
 resend_event: bool = false,
-resume_condition: std.Thread.Condition = .{},
+resume_condition: std.Io.Condition = .init,
 do_resume: bool = false,
 paused: bool = false,
 
@@ -248,10 +248,10 @@ pub fn start(allocator: std.mem.Allocator, config: []const Config) !*@This() {
     const self = try allocator.create(@This());
     self.* = @This(){}; // zero out the struct
     errdefer allocator.destroy(self);
-    self.ws = std.ArrayList(*websocket.Conn).init(allocator);
-    errdefer self.ws.deinit();
+    self.ws = .empty;
+    errdefer self.ws.deinit(allocator);
 
-    var http_configs = std.ArrayListUnmanaged(Config){};
+    var http_configs = std.ArrayListUnmanaged(Config).empty;
     defer http_configs.deinit(allocator);
 
     self.provider_arena = std.heap.ArenaAllocator.init(allocator);
@@ -289,7 +289,7 @@ pub fn start(allocator: std.mem.Allocator, config: []const Config) !*@This() {
                     var alloc = common.GPA{};
                     defer _ = alloc.deinit();
 
-                    var listener = websocket.Server(WSHandler).init(alloc.allocator(), conf) catch |err|
+                    var listener = websocket.Server(WSHandler).init(common.io, alloc.allocator(), conf) catch |err|
                         return DeshaderLog.err("Error while creating webscoket listener: {any}", .{err});
 
                     listener.listen(list) catch |err|
@@ -298,14 +298,14 @@ pub fn start(allocator: std.mem.Allocator, config: []const Config) !*@This() {
             }.listen,
             .{ self, ws_config },
         );
-        self.websocket_thread.?.setName("CmdListWS") catch {};
+        self.websocket_thread.?.setName(common.io, "CmdListWS") catch {};
     }
 
     // HTTP Command listener
     for (http_configs.items) |http_config| { // TODO select interface to run on
         DeshaderLog.info("Starting HTTP listener on {s}:{d} from {s}", .{ http_config.host, http_config.port, common.selfExePath() catch "?" });
 
-        self.http = try Provider.create(self.provider_arena.allocator(), .{ .port = http_config.port }, .{}, .{});
+        self.http = try Provider.create(self.provider_arena.allocator(), common.io, .{ .address = .localhost(http_config.port) }, .{}, .{});
         errdefer {
             self.http.?.destroy();
             self.http = null;
@@ -321,7 +321,7 @@ pub fn start(allocator: std.mem.Allocator, config: []const Config) !*@This() {
                 };
             }
         }.wrapper, .{self.http.?});
-        self.provide_thread.?.setName("CmdListHTTP") catch {};
+        self.provide_thread.?.setName(common.io, "CmdListHTTP") catch {};
     }
 
     if (!some_started) {
@@ -346,9 +346,9 @@ pub fn stop(self: *@This()) void {
     for (self.ws.items) |ws| {
         ws.writeText("432: Closing connection\n") catch {};
         ws.close(.{ .code = 1001, .reason = "server shutting down" }) catch {};
-        if (builtin.os.tag == .windows or std.posix.system.fcntl(ws.stream.handle, std.posix.F.GETFD, @as(usize, 0)) != -1) {
+        if (builtin.target.os.tag == .windows or std.posix.system.fcntl(ws.stream.socket.handle, std.posix.F.GETFD, @as(usize, 0)) != -1) {
             // Close forcefully
-            if (std.posix.shutdown(ws.stream.handle, .both)) {
+            if (ws.stream.shutdown(common.io, .both)) {
                 shutdown = true;
             } else |e| {
                 DeshaderLog.err("Error while shutting down websocket: {}", .{e});
@@ -356,13 +356,13 @@ pub fn stop(self: *@This()) void {
         }
     }
     for (self.ws_configs.items) |c| {
-        self.ws.allocator.free(c.address);
+        common.allocator.free(c.address);
     }
-    self.ws_configs.deinit(self.ws.allocator);
+    self.ws_configs.deinit(common.allocator);
     if (self.hasClient()) {
         if (shutdown) self.websocket_thread.?.join() else self.websocket_thread.?.detach();
         self.websocket_thread = null;
-        self.ws.clearAndFree();
+        self.ws.clearAndFree(common.allocator);
     }
     self.provider_arena.deinit();
 }
@@ -485,8 +485,8 @@ const WSHandler = struct {
     const Message = websocket.Message;
     const Handshake = websocket.Handshake;
 
-    pub fn init(h: Handshake, conn: *Conn, context: *MutliListener) !@This() {
-        try context.ws.append(conn);
+    pub fn init(h: *Handshake, conn: *Conn, context: *MutliListener) !@This() {
+        try context.ws.append(common.allocator, conn);
         _ = h;
 
         return @This(){
@@ -500,9 +500,10 @@ const WSHandler = struct {
         defer writer.deinit();
 
         for (data) |line| {
-            _ = try writer.write(line);
+            try writer.interface.writeAll(line);
         }
-        try writer.flush();
+        try writer.interface.flush();
+        try writer.send();
     }
 
     /// command_echo echoes either the input command or the "seq" parameter of the request. "seq" is not checked agains duplicates or anything.
@@ -568,13 +569,17 @@ const WSHandler = struct {
     }
 
     pub fn clientMessage(self: *@This(), message: String) !void {
-        errdefer |err| {
+        self.clientMessageImpl(message) catch |err| {
             DeshaderLog.err("Error while handling websocket command: {any}", .{err});
             DeshaderLog.debug("Message: {any}", .{message});
             const err_mess = std.fmt.allocPrint(common.allocator, "Error: {any}\n", .{err}) catch "";
             defer if (err_mess.len > 0) common.allocator.free(err_mess);
             self.conn.writeText(err_mess) catch |er| DeshaderLog.err("Error while writing error: {any}", .{er});
-        }
+            return err;
+        };
+    }
+
+    fn clientMessageImpl(self: *@This(), message: String) !void {
         var iterator = std.mem.splitScalar(u8, message, 0);
         var request = iterator.first();
         if (request.len == 0 or blk: {
@@ -663,9 +668,9 @@ pub const Event = union(enum) {
 };
 
 pub fn sendEvent(self: *@This(), event: Event) !void {
-    const string = try std.json.stringifyAlloc(common.allocator, event, json_options);
+    const string = try std.json.Stringify.valueAlloc(common.allocator, event, json_options);
     defer common.allocator.free(string);
-    var to_remove = std.ArrayListUnmanaged(usize){};
+    var to_remove = std.ArrayListUnmanaged(usize).empty;
     defer to_remove.deinit(common.allocator);
     var i: usize = self.ws.items.len;
     while (i > 0) {
@@ -696,8 +701,8 @@ pub fn eventBreak(self: *@This(), event: Event, meantime: anytype) !void {
     self.paused = true;
     var result: (common.types.FnErrorSet(@TypeOf(sendEvent)) || error{ResendEvent})!void = self.sendEvent(event);
     while (true) {
-        self.break_mutex.lock();
-        defer self.break_mutex.unlock();
+        self.break_mutex.lockUncancelable(common.io);
+        defer self.break_mutex.unlock(common.io);
         if (self.resend_event) {
             result = error.ResendEvent;
             self.resend_event = false;
@@ -705,15 +710,18 @@ pub fn eventBreak(self: *@This(), event: Event, meantime: anytype) !void {
         result catch { // retry sending the event
             result = self.sendEvent(event);
         };
-        self.resume_condition.timedWait(&self.break_mutex, 700_000_000) catch if (self.do_resume) {
-            break;
-        } else {
-            self.break_mutex.unlock(); // a kludge to allow do_resume to be set again
-            defer self.break_mutex.lock();
-            if (@TypeOf(meantime) != @TypeOf(null)) {
-                meantime();
-            }
-            continue;
+        self.resume_condition.waitTimeout(common.io, &self.break_mutex, .{ .duration = .{ .raw = .fromNanoseconds(700_000_000), .clock = .awake } }) catch |err| switch (err) {
+            error.Timeout => if (self.do_resume) {
+                break;
+            } else {
+                self.break_mutex.unlock(common.io); // a kludge to allow do_resume to be set again
+                defer self.break_mutex.lockUncancelable(common.io);
+                if (@TypeOf(meantime) != @TypeOf(null)) {
+                    meantime();
+                }
+                continue;
+            },
+            error.Canceled => unreachable,
         };
         break;
     }
@@ -724,10 +732,10 @@ pub fn eventBreak(self: *@This(), event: Event, meantime: anytype) !void {
 
 /// Unpauses the thread that did `eventBreak` if any
 pub fn unPause(self: *@This()) void {
-    self.break_mutex.lock();
+    self.break_mutex.lockUncancelable(common.io);
     self.do_resume = true;
-    self.resume_condition.broadcast();
-    self.break_mutex.unlock();
+    self.resume_condition.broadcast(common.io);
+    self.break_mutex.unlock(common.io);
 }
 
 pub fn hasClient(self: @This()) bool {
@@ -793,11 +801,12 @@ fn parseArgs(comptime R: type, args: ?ArgumentsMap) !Result(R) {
                 return error.WrongParameters;
             }
         }
-        inline for (@typeInfo(result_type.type).@"struct".fields) |field| {
+        const fields_info = @typeInfo(result_type.type).@"struct";
+        inline for (fields_info.field_names, fields_info.field_types) |field_name, field_type| {
             if (logParsing) {
-                DeshaderLog.debug("Parsing field: {s}", .{field.name});
+                DeshaderLog.debug("Parsing field: {s}", .{field_name});
             }
-            @field(result_payload, field.name) = try parseValue(field.type, sure_args.get(field.name), arena.allocator());
+            @field(result_payload, field_name) = try parseValue(field_type, sure_args.get(field_name), arena.allocator());
         }
         return .{ .value = result_payload, .arena = arena };
     } else if (result_type.isOptional) {
@@ -897,7 +906,7 @@ pub const commands = struct {
     }
 
     pub fn debug(_: ?ArgumentsMap) !String {
-        var breakpoints_to_send = std.ArrayListUnmanaged(dap.Breakpoint){};
+        var breakpoints_to_send = std.ArrayListUnmanaged(dap.Breakpoint).empty;
         for (frontend.allServices()) |s| {
             // TODO select service for debugging
             s.user_action = true;
@@ -911,7 +920,7 @@ pub const commands = struct {
             breakpoints_to_send.deinit(common.allocator);
         }
 
-        return std.json.stringifyAlloc(common.allocator, breakpoints_to_send.items, json_options);
+        return std.json.Stringify.valueAlloc(common.allocator, breakpoints_to_send.items, json_options);
     }
 
     pub fn noDebug() !void {
@@ -925,14 +934,14 @@ pub const commands = struct {
 
     pub fn evaluate(args: ?ArgumentsMap) !String {
         const in_args = try parseArgs(dap.EvaluateArguments, args);
-        return std.json.stringifyAlloc(common.allocator, dap.EvaluateResponse{
+        return std.json.Stringify.valueAlloc(common.allocator, dap.EvaluateResponse{
             .result = in_args.value.expression,
             .type = "TODO",
         }, json_options);
     }
 
     fn getPossibleBreakpointsAlloc(positions: []const analyzer.lsp.Position, params: dap.BreakpointLocationArguments) ![]dap.BreakpointLocation {
-        var result = std.ArrayListUnmanaged(dap.BreakpointLocation){};
+        var result = std.ArrayListUnmanaged(dap.BreakpointLocation).empty;
         // for (ranges) |range| {
         //     if (range.start.line < params.line) {
         //         continue;
@@ -992,7 +1001,7 @@ pub const commands = struct {
     }
 
     pub fn possibleBreakpoints(args: ?ArgumentsMap) !String {
-        //var result = std.ArrayList(debug.BreakpointLocation).init(common.allocator);
+        //var result = std.array_list.Managed(debug.BreakpointLocation).init(common.allocator);
         const in_params = try parseArgs(dap.BreakpointLocationArguments, args);
         // bounded by source, lines and cols in params
         const positions: []const analyzer.lsp.Position = blk: {
@@ -1015,7 +1024,7 @@ pub const commands = struct {
 
         const result = try getPossibleBreakpointsAlloc(positions, in_params.value);
         defer common.allocator.free(result);
-        return std.json.stringifyAlloc(common.allocator, dap.BreakpointLocationsResponse{
+        return std.json.Stringify.valueAlloc(common.allocator, dap.BreakpointLocationsResponse{
             .breakpoints = result,
         }, json_options);
     }
@@ -1067,7 +1076,7 @@ pub const commands = struct {
         //if (instance.?.paused) instance.?.unPause();
         //// will reinstrument
         //
-        //return std.json.stringifyAlloc(
+        //return std.json.Stringify.valueAlloc(
         //    common.allocator,
         //    try instruments.Variables.scopes(&p_state.channels, common.allocator, in_params.value.frameId),
         //    json_options,
@@ -1090,7 +1099,7 @@ pub const commands = struct {
         const result = try s.addBreakpointAlloc(r, new, common.allocator);
         defer common.allocator.free(result.path);
 
-        return std.json.stringifyAlloc(common.allocator, result, json_options);
+        return std.json.Stringify.valueAlloc(common.allocator, result, json_options);
     }
 
     pub fn selectThread(args: ?ArgumentsMap) !void {
@@ -1105,7 +1114,7 @@ pub const commands = struct {
         const s = context.service;
         const r = context.resource orelse return error.InvalidPath;
 
-        var result = std.ArrayListUnmanaged(dap.Breakpoint){};
+        var result = std.ArrayListUnmanaged(dap.Breakpoint).empty;
         defer {
             for (result.items) |bp| {
                 common.allocator.free(bp.path);
@@ -1157,13 +1166,13 @@ pub const commands = struct {
             }
         }
 
-        return std.json.stringifyAlloc(common.allocator, result.items, json_options);
+        return std.json.Stringify.valueAlloc(common.allocator, result.items, json_options);
     }
 
     pub fn setDataBreakpoint(args: ?ArgumentsMap) !String {
         const in_params = try parseArgs(dap.DataBreakpoint, args);
         const response_b = try frontend.setDataBreakpoint(in_params.value);
-        return std.json.stringifyAlloc(common.allocator, response_b, json_options);
+        return std.json.Stringify.valueAlloc(common.allocator, response_b, json_options);
     }
 
     pub fn setExpression(_: ?ArgumentsMap) !void {
@@ -1191,7 +1200,7 @@ pub const commands = struct {
             }
             common.allocator.free(trace.stackFrames);
         }
-        return try std.json.stringifyAlloc(common.allocator, trace, json_options);
+        return try std.json.Stringify.valueAlloc(common.allocator, trace, json_options);
     }
 
     pub fn stepBack(args: ?ArgumentsMap) !void {
@@ -1235,9 +1244,10 @@ pub const commands = struct {
             running_to_send.deinit(common.allocator);
         }
         var result = std.ArrayListUnmanaged(u8).empty;
-        const w = result.writer(common.allocator);
+        var result_writer: std.Io.Writer.Allocating = .fromArrayList(common.allocator, &result);
+        const w = &result_writer.writer;
         // Must be called instead of stringifyAlloc which would corrupt the stack (because of the array-lists being on stack)
-        try std.json.stringify(.{
+        try std.json.Stringify.value(.{
             .breakpoints = breakpoints_to_send.items,
             .debugging = debugging,
             .paused = instance.?.paused,
@@ -1263,7 +1273,7 @@ pub const commands = struct {
             }
             threads_list.deinit(common.allocator);
         }
-        return std.json.stringifyAlloc(common.allocator, threads_list.items, json_options);
+        return std.json.Stringify.valueAlloc(common.allocator, threads_list.items, json_options);
     }
 
     pub fn variables(args: ?ArgumentsMap) !String {
@@ -1276,7 +1286,7 @@ pub const commands = struct {
 
         if (instance.?.paused) instance.?.unPause();
 
-        return std.json.stringifyAlloc(common.allocator, v, json_options);
+        return std.json.Stringify.valueAlloc(common.allocator, v, json_options);
     }
 
     pub fn writeMemory(_: ?ArgumentsMap) !void {
@@ -1334,7 +1344,7 @@ pub const commands = struct {
             frontend.lockServices();
             var it = frontend.serviceNames();
             const c = frontend.servicesCount();
-            var result = std.ArrayListUnmanaged(u8){};
+            var result = std.ArrayListUnmanaged(u8).empty;
             var i: usize = 0;
             while (it.next()) |n| {
                 try result.appendSlice(common.allocator, n.*);
@@ -1373,14 +1383,20 @@ pub const commands = struct {
             if (context.resource) |res| {
                 switch (res) {
                     .capabilities => |fmt| return switch (fmt) {
-                        inline else => |f| try std.fmt.allocPrintZ(common.allocator, "{" ++ @tagName(f) ++ "}", .{context.service.support}),
+                        inline else => |f| blk: {
+                            const alt = switch (f) {
+                                .md => std.fmt.alt(context.service.support, .formatMd),
+                                .json => std.fmt.alt(context.service.support, .formatJson),
+                            };
+                            break :blk try std.fmt.allocPrintSentinel(common.allocator, "{}", .{alt}, 0);
+                        },
                     },
                     else => {
                         const shader = try context.service.getSourceByRLocator(res);
                         return if (res.isInstrumented())
                             try shader.instrumentedSource(context.service) orelse frontend.Error.NoInstrumentation
                         else
-                            try common.allocator.dupeZ(u8, shader.getSource() orelse "");
+                            try common.allocator.dupeSentinel(u8, shader.getSource() orelse "", 0);
                     },
                 }
             }
@@ -1506,7 +1522,7 @@ pub const commands = struct {
 
         // TODO: supress the long stack trace when targeting invalid path?
         const context = try frontend.ServiceLocator.parse(in_params.value.path);
-        const now = std.time.milliTimestamp();
+        const now = common.milliTimestamp();
         // Used for root
         const virtual = storage.StatPayload{
             .type = @intFromEnum(storage.FileType.Directory),
@@ -1515,7 +1531,7 @@ pub const commands = struct {
             .modified = now,
             .size = 0,
         };
-        return std.json.stringifyAlloc(common.allocator, if (context) |c|
+        return std.json.Stringify.valueAlloc(common.allocator, if (context) |c|
             if (c.resource) |locator|
                 try c.service.stat(locator)
             else
@@ -1528,7 +1544,7 @@ pub const commands = struct {
     /// ### Arguments (not required)
     /// `path`: String
     pub fn listBreakpoints(args: ?ArgumentsMap) ![]const String {
-        var result = std.ArrayList(String).init(common.allocator);
+        var result = std.array_list.Managed(String).init(common.allocator);
         if (args) |sure_args| {
             if (sure_args.get("path")) |path| {
                 const context = try frontend.ServiceLocator.parse(path) orelse return error.InvalidPath;
@@ -1540,7 +1556,7 @@ pub const commands = struct {
                 var it = shader.*.breakpoints.keyIterator();
                 while (it.next()) |bp| {
                     try result.append(
-                        try std.fmt.allocPrint(common.allocator, "{?d},{?d}", .{ steps_pos[bp.*].line, steps_pos[bp.*].character }),
+                        try std.fmt.allocPrint(common.allocator, "{d},{d}", .{ steps_pos[bp.*].line, steps_pos[bp.*].character }),
                     );
                 }
                 return result.toOwnedSlice();
@@ -1555,7 +1571,7 @@ pub const commands = struct {
                     const steps = try part.possibleSteps();
                     while (it2.next()) |bp| {
                         const pos = steps.items(.pos)[bp.*];
-                        try result.append(try std.fmt.allocPrint(common.allocator, "{?d},{?d}", .{ pos.line, pos.character }));
+                        try result.append(try std.fmt.allocPrint(common.allocator, "{d},{d}", .{ pos.line, pos.character }));
                     }
                 }
             }
@@ -1566,8 +1582,8 @@ pub const commands = struct {
     var help_out: [
         blk: { // Compute the number of functions
             var count = 0;
-            for (@typeInfo(commands).@"struct".decls) |decl_info| {
-                const decl = @field(commands, decl_info.name);
+            for (@typeInfo(commands).@"struct".decl_names) |decl_name| {
+                const decl = @field(commands, decl_name);
                 if (@typeInfo(@TypeOf(decl)) == .@"fn") {
                     count += 1;
                 }
@@ -1577,27 +1593,27 @@ pub const commands = struct {
     ]String = undefined;
     pub fn help() ![]const String {
         var i: usize = 0;
-        inline for (@typeInfo(commands).@"struct".decls) |decl_info| {
-            const decl = @field(commands, decl_info.name);
+        inline for (@typeInfo(commands).@"struct".decl_names) |decl_name| {
+            const decl = @field(commands, decl_name);
             if (@typeInfo(@TypeOf(decl)) == .@"fn") {
                 defer i += 1;
-                help_out[i] = decl_info.name;
+                help_out[i] = decl_name;
             }
         }
         return &help_out;
     }
 
     pub fn settings(args: ?ArgumentsMap) (error{ UnknownSettingName, OutOfMemory } || std.fmt.ParseIntError)![]const String {
-        const settings_decls = @typeInfo(setting_vars).@"struct".decls;
+        const settings_decls = @typeInfo(setting_vars).@"struct".decl_names;
         if (args == null) {
             var values = try common.allocator.alloc(String, settings_decls.len);
             inline for (settings_decls, 0..) |decl, i| {
-                values[i] = try std.json.stringifyAlloc(common.allocator, @field(setting_vars, decl.name), json_options);
+                values[i] = try std.json.Stringify.valueAlloc(common.allocator, @field(setting_vars, decl), json_options);
             }
             return values;
         }
         var iter = args.?.keyIterator();
-        var results = std.ArrayListUnmanaged(String){};
+        var results = std.ArrayListUnmanaged(String).empty;
         // For each setting name in the request
         while (iter.next()) |key| {
             const value = args.?.get(key.*);
@@ -1620,10 +1636,10 @@ pub const commands = struct {
                 fn setAny(name: String, target_val: ?String) !void {
                     // switch on setting name
                     inline for (settings_decls) |decl| {
-                        if (std.ascii.eqlIgnoreCase(decl.name, name)) {
-                            const field = @field(setting_vars, decl.name);
+                        if (std.ascii.eqlIgnoreCase(decl, name)) {
+                            const field = @field(setting_vars, decl);
                             switch (@TypeOf(field)) {
-                                bool => return setBool(decl.name, target_val),
+                                bool => return setBool(decl, target_val),
                                 u16 => return setInt(decl.name, u16, target_val),
                                 else => |t| DeshaderLog.err("Unknown setting datatype: {}", .{t}),
                             }
@@ -1643,13 +1659,13 @@ pub const commands = struct {
     }
 
     const all_map = blk: {
-        const decls = @typeInfo(commands).@"struct".decls;
+        const decls = @typeInfo(commands).@"struct".decl_names;
         var command_array: [decls.len]struct { String, Command } = undefined;
         for (decls, 0..) |function, i| {
-            const command = @field(commands, function.name);
+            const command = @field(commands, function);
             const return_type = @typeInfo(@TypeOf(command)).@"fn".return_type.?;
             const error_union = @typeInfo(return_type).error_union;
-            command_array[i] = .{ function.name, Command{
+            command_array[i] = .{ function, Command{
                 .r = switch (error_union.payload) {
                     void => Command.ReturnType.Void,
                     String => Command.ReturnType.String,
@@ -1657,12 +1673,12 @@ pub const commands = struct {
                     []const String => Command.ReturnType.StringArray,
                     []const CString => Command.ReturnType.CStringArray,
                     std.http.Status => Command.ReturnType.StatusCode,
-                    else => @compileError("Command " ++ function.name ++
+                    else => @compileError("Command " ++ function ++
                         " has invalid return type. Only void, string, string array, string set, and http status code are available."),
                 },
-                .a = @typeInfo(@TypeOf(command)).@"fn".params.len,
+                .a = @typeInfo(@TypeOf(command)).@"fn".param_types.len,
                 .c = &command,
-                .free = if (@hasDecl(free_funcs, function.name)) &@field(free_funcs, function.name) else null,
+                .free = if (@hasDecl(free_funcs, function)) &@field(free_funcs, function) else null,
             } };
         }
         const map = std.StaticStringMap(@TypeOf(command_array[0][1])).initComptime(command_array);

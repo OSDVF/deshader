@@ -39,7 +39,7 @@ const commands = @import("../commands.zig");
 const main = @import("../main.zig");
 const loaders = @import("loaders.zig");
 const debug = @import("../services/debug.zig");
-const ids = @cImport(@cInclude("commands.h"));
+const ids = @import("c_commands");
 
 const CString = [*:0]const u8;
 const String = []const u8;
@@ -86,7 +86,7 @@ const ContextState = struct {
     // SAFETY: assigned after the context is created
     proc_table: gl.ProcTable = undefined,
 
-    replacement_attachment_textures: [32]gl.uint = [_]gl.uint{0} ** 32,
+    replacement_attachment_textures: [32]gl.uint = @splat(0),
     /// Readback buffers for supplying contents defined by `OutputStorage`s to `InstrumentClient`s
     readbacks: std.AutoArrayHashMapUnmanaged(decls.instrumentation.ReadbackId, decls.instrumentation.Readback) = .empty,
     /// Maps the backing readback storages to the IDs of their descriptors (`instrumentation.Readback`) - used for reusing readbacks across
@@ -375,10 +375,10 @@ const Snapshot = struct {
                 // Images
                 // SAFETY: assigned right after by OpenGL
                 var count: gl.int = undefined;
-                gl.GetProgramiv(program_ref, gl.ACTIVE_UNIFORMS, &count);
+                gl.GetProgramiv(program_ref, gl.ACTIVE_UNIFORMS, @ptrCast(&count));
                 // SAFETY: assigned rght after by OpenGL
                 var max_length: gl.int = undefined;
-                gl.GetProgramiv(program_ref, gl.ACTIVE_UNIFORM_MAX_LENGTH, &max_length);
+                gl.GetProgramiv(program_ref, gl.ACTIVE_UNIFORM_MAX_LENGTH, @ptrCast(&max_length));
                 if (count > 0 and gl.GetError() == gl.NO_ERROR) {
                     var name = try common.allocator.allocSentinel(gl.char, @intCast(max_length - 1), 0);
                     defer {
@@ -453,7 +453,7 @@ const Snapshot = struct {
 
                     // SAFETY: assigned right after
                     var t: gl.int = undefined;
-                    gl.GetFramebufferAttachmentParameteriv(gl.DRAW_FRAMEBUFFER, db, gl.FRAMEBUFFER_ATTACHMENT_OBJECT_TYPE, &t);
+                    gl.GetFramebufferAttachmentParameteriv(gl.DRAW_FRAMEBUFFER, db, gl.FRAMEBUFFER_ATTACHMENT_OBJECT_TYPE, @ptrCast(&t));
 
                     if (t == gl.FRAMEBUFFER_DEFAULT) {
                         // TODO store the default framebuffer?
@@ -462,18 +462,18 @@ const Snapshot = struct {
 
                     // SAFETY: assigned right after by OpenGL
                     var name: gl.int = undefined;
-                    gl.GetFramebufferAttachmentParameteriv(gl.DRAW_FRAMEBUFFER, db, gl.FRAMEBUFFER_ATTACHMENT_OBJECT_NAME, &name);
+                    gl.GetFramebufferAttachmentParameteriv(gl.DRAW_FRAMEBUFFER, db, gl.FRAMEBUFFER_ATTACHMENT_OBJECT_NAME, @ptrCast(&name));
 
                     switch (t) {
                         gl.TEXTURE => {
                             var level: gl.int = gl.FALSE;
-                            gl.GetFramebufferAttachmentParameteriv(gl.DRAW_FRAMEBUFFER, db, gl.FRAMEBUFFER_ATTACHMENT_TEXTURE_LEVEL, &level);
+                            gl.GetFramebufferAttachmentParameteriv(gl.DRAW_FRAMEBUFFER, db, gl.FRAMEBUFFER_ATTACHMENT_TEXTURE_LEVEL, @ptrCast(&level));
                             var face: gl.int = gl.FALSE;
-                            gl.GetFramebufferAttachmentParameteriv(gl.DRAW_FRAMEBUFFER, db, gl.FRAMEBUFFER_ATTACHMENT_TEXTURE_CUBE_MAP_FACE, &face);
+                            gl.GetFramebufferAttachmentParameteriv(gl.DRAW_FRAMEBUFFER, db, gl.FRAMEBUFFER_ATTACHMENT_TEXTURE_CUBE_MAP_FACE, @ptrCast(&face));
                             var layer: gl.int = gl.FALSE;
-                            gl.GetFramebufferAttachmentParameteriv(gl.DRAW_FRAMEBUFFER, db, gl.FRAMEBUFFER_ATTACHMENT_TEXTURE_LAYER, &layer);
+                            gl.GetFramebufferAttachmentParameteriv(gl.DRAW_FRAMEBUFFER, db, gl.FRAMEBUFFER_ATTACHMENT_TEXTURE_LAYER, @ptrCast(&layer));
                             var is_layered: gl.int = gl.FALSE;
-                            gl.GetFramebufferAttachmentParameteriv(gl.DRAW_FRAMEBUFFER, db, gl.FRAMEBUFFER_ATTACHMENT_LAYERED, &is_layered);
+                            gl.GetFramebufferAttachmentParameteriv(gl.DRAW_FRAMEBUFFER, db, gl.FRAMEBUFFER_ATTACHMENT_LAYERED, @ptrCast(&is_layered));
 
                             const target = c_state.tex_target.get(@intCast(name)) orelse continue;
 
@@ -529,7 +529,7 @@ const Snapshot = struct {
             gl.BindBuffer(gl.COPY_READ_BUFFER, source);
 
             var size: gl.int64 = 0;
-            gl.GetBufferParameteri64v(gl.COPY_READ_BUFFER, gl.BUFFER_SIZE, &size);
+            gl.GetBufferParameteri64v(gl.COPY_READ_BUFFER, gl.BUFFER_SIZE, @ptrCast(&size));
             if (size <= 0) return error.Size;
 
             // create a new buffer as a cache
@@ -703,7 +703,7 @@ const Snapshot = struct {
                     gl.BindBuffer(gl.COPY_WRITE_BUFFER, buffer.key_ptr.*);
                     // SAFETY: assigned right below by OpenGL
                     var size: gl.int64 = 0;
-                    gl.GetBufferParameteri64v(gl.COPY_READ_BUFFER, gl.BUFFER_SIZE, &size);
+                    gl.GetBufferParameteri64v(gl.COPY_READ_BUFFER, gl.BUFFER_SIZE, @ptrCast(&size));
                     log.debug("Restoring buffer {d} size {d}", .{ buffer.key_ptr.*, size });
 
                     gl.CopyBufferSubData(gl.COPY_READ_BUFFER, gl.COPY_WRITE_BUFFER, 0, 0, @intCast(size));
@@ -847,11 +847,12 @@ const Snapshot = struct {
     fn getGlParams(comptime Schema: type, comptime prefix: String) Schema {
         // SAFETY: assigned right after by OpenGL
         var result: Schema = undefined;
-        inline for (@typeInfo(Schema).@"struct".fields) |field| {
-            const f = &@field(result, field.name);
-            comptime var enum_name: [field.name.len]u8 = undefined;
-            _ = comptime std.ascii.upperString(&enum_name, field.name);
-            switch (@TypeOf(f.*)) {
+        const schema_info = @typeInfo(Schema).@"struct";
+        inline for (schema_info.field_names, schema_info.field_types) |field_name, field_type| {
+            const f = &@field(result, field_name);
+            comptime var enum_name: [field_name.len]u8 = undefined;
+            _ = comptime std.ascii.upperString(&enum_name, field_name);
+            switch (field_type) {
                 gl.int => gl.GetIntegerv(@field(gl, prefix ++ enum_name), @ptrCast(f)),
                 gl.boolean => gl.GetBooleanv(@field(gl, prefix ++ enum_name), @ptrCast(f)),
                 else => {},
@@ -866,7 +867,7 @@ const Snapshot = struct {
         gl.GetIntegerv(gl.CURRENT_PROGRAM, @ptrCast(&program_ref)); // GL API is stupid and uses GLint for GLuint
         // SAFETY: assigned right below
         var group_sizes: [3]gl.int = undefined;
-        gl.GetProgramiv(program_ref, gl.COMPUTE_WORK_GROUP_SIZE, &group_sizes[0]);
+        gl.GetProgramiv(program_ref, gl.COMPUTE_WORK_GROUP_SIZE, &group_sizes);
         return group_sizes;
     }
 
@@ -874,7 +875,7 @@ const Snapshot = struct {
     ///
     /// The returned list is sorted increasingly.
     pub fn getOutputInterface(program: gl.uint) !std.ArrayListUnmanaged(usize) {
-        var out_interface = std.ArrayListUnmanaged(usize){};
+        var out_interface = std.ArrayListUnmanaged(usize).empty;
         // SAFETY: assigned right after by OpenGL
         var count: gl.int = undefined;
         gl.GetProgramInterfaceiv(program, gl.PROGRAM_OUTPUT, gl.ACTIVE_RESOURCES, @ptrCast(&count));
@@ -932,12 +933,13 @@ const Snapshot = struct {
     }
 
     fn restoreGlParams(comptime Schema: type, source: Schema, comptime function: String, comptime prefix: String) void {
-        inline for (@typeInfo(Schema).@"struct".fields) |field| {
-            const f = @field(source, field.name);
-            comptime var enum_name: [field.name.len]u8 = undefined;
-            _ = comptime std.ascii.upperString(&enum_name, field.name);
+        const schema_info = @typeInfo(Schema).@"struct";
+        inline for (schema_info.field_names, schema_info.field_types) |field_name, field_type| {
+            const f = @field(source, field_name);
+            comptime var enum_name: [field_name.len]u8 = undefined;
+            _ = comptime std.ascii.upperString(&enum_name, field_name);
             const gl_function = @field(gl, function);
-            switch (@TypeOf(f)) {
+            switch (field_type) {
                 gl.int => gl_function(@field(gl, prefix ++ enum_name), f),
                 gl.boolean => gl_function(@field(gl, prefix ++ enum_name), @intFromBool(f)),
                 else => {},
@@ -949,7 +951,7 @@ const Snapshot = struct {
         //
         // Other configurations
         //
-        var draw_buffers: [32]c_uint = [_]c_uint{0} ** 32;
+        var draw_buffers: [32]c_uint = @splat(0);
         var draw_buffers_len: c_uint = 0;
 
         for (program.stages.values()) |stage| {
@@ -1209,7 +1211,7 @@ fn instrumentDraw(
 }
 
 fn instrumentCompute(sizes: [6]usize, program: *frontend.Shader.Program, general_params: GeneralParams) !decls.instrumentation.Result {
-    var empty = std.ArrayListUnmanaged(usize){};
+    var empty = std.ArrayListUnmanaged(usize).empty;
     defer empty.deinit(common.allocator);
     const c_state = state.getPtr(current.context).?;
     return program.instrument(current, .{
@@ -1513,7 +1515,7 @@ fn prepareStorage(instrumentation: decls.instrumentation.Result, snapshot: Snaps
         }
     }
     const c_state = state.getPtr(current.context) orelse return error.NoState;
-    var draw_buffers = [_]gl.@"enum"{gl.NONE} ** 32;
+    var draw_buffers: [32]gl.@"enum" = @splat(gl.NONE);
     @memcpy(draw_buffers[0..snapshot.draw_buffers_len], snapshot.draw_buffers[0..snapshot.draw_buffers_len]);
     var draw_buffers_len = snapshot.draw_buffers_len;
 
@@ -1654,7 +1656,7 @@ fn prepareStorage(instrumentation: decls.instrumentation.Result, snapshot: Snaps
                         if (common.logging.std_options.log_level == .debug) {
                             // SAFETY: assigned right below
                             var size: gl.int = undefined;
-                            gl.GetBufferParameteriv(gl.SHADER_STORAGE_BUFFER, gl.BUFFER_SIZE, &size);
+                            gl.GetBufferParameteriv(gl.SHADER_STORAGE_BUFFER, gl.BUFFER_SIZE, @ptrCast(&size));
                             log.debug("{d} size {d} bytes", .{ new, size });
                         }
                     }
@@ -1781,7 +1783,7 @@ const GeneralParams = struct {
 };
 fn getGeneralParams(program_ref: gl.uint) !GeneralParams {
     // used bindings
-    var used_buffers = std.ArrayListUnmanaged(usize){};
+    var used_buffers = std.ArrayListUnmanaged(usize).empty;
     // used indexes
     // SAFETY: assigned right after by OpenGL
     var used_buffers_count: gl.int = undefined;
@@ -1791,7 +1793,7 @@ fn getGeneralParams(program_ref: gl.uint) !GeneralParams {
         const param: gl.@"enum" = gl.BUFFER_BINDING;
         // SAFETY: assigned right after by OpenGL
         var binding: gl.uint = undefined; // get the binding number
-        gl.GetProgramResourceiv(program_ref, gl.SHADER_STORAGE_BLOCK, @intCast(i), 1, &param, 1, null, @ptrCast(&binding));
+        gl.GetProgramResourceiv(program_ref, gl.SHADER_STORAGE_BLOCK, @intCast(i), 1, @ptrCast(&param), 1, null, @ptrCast(&binding));
         // Get the buffer object bound to that point
         // SAFETY: assigned right after by OpenGL
         var buffer: gl.int = undefined;
@@ -1821,7 +1823,7 @@ fn getFrambufferSize(fbo: gl.uint) [2]gl.int {
     );
 
     var attachment_object_type: gl.int = 0;
-    gl.GetFramebufferAttachmentParameteriv(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.FRAMEBUFFER_ATTACHMENT_OBJECT_TYPE, &attachment_object_type);
+    gl.GetFramebufferAttachmentParameteriv(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.FRAMEBUFFER_ATTACHMENT_OBJECT_TYPE, @ptrCast(&attachment_object_type));
 
     var result = [_]gl.int{ 0, 0 };
     if (attachment_object_type == gl.TEXTURE) {
@@ -1846,8 +1848,9 @@ fn getContextParams(program: *frontend.Shader.Program) !frontend.Shader.Program.
 
     // Can be u5 because maximum attachments is limited to 32 by the API, and is often limited to 8
     // TODO query GL_PROGRAM_OUTPUT to check actual used attachments
-    var used_attachments = try std.ArrayList(u5).initCapacity(common.allocator, @intCast(c_state.max.attachments));
-    defer used_attachments.deinit();
+    var used_attachments: std.ArrayList(u5) = .empty;
+    try used_attachments.ensureTotalCapacity(common.allocator, @intCast(c_state.max.attachments));
+    defer used_attachments.deinit(common.allocator);
 
     // NOTE we assume that all attachments that shader really uses are bound
     // SAFETY: assigned right after by OpenGL
@@ -1861,7 +1864,7 @@ fn getContextParams(program: *frontend.Shader.Program) !frontend.Shader.Program.
     const screen_u = [_]usize{ @intCast(screen[0]), @intCast(screen[1]) };
 
     var buffer_mode: gl.int = 0;
-    gl.GetProgramiv(program.ref.cast(gl.uint), gl.TRANSFORM_FEEDBACK_BUFFER_MODE, &buffer_mode);
+    gl.GetProgramiv(program.ref.cast(gl.uint), gl.TRANSFORM_FEEDBACK_BUFFER_MODE, @ptrCast(&buffer_mode));
     return frontend.Shader.Program.State.Params.Context{
         .max_attachments = c_state.max.attachments,
         .max_buffers = @intCast(c_state.max.buffers),
@@ -1936,18 +1939,24 @@ fn endQueries() void {
 //#region Drawing functions
 //
 
+/// Converts an optional pointer argument into the integer representation used
+/// by the generated OpenGL bindings.
+inline fn glPtr(p: anytype) usize {
+    return switch (@typeInfo(@TypeOf(p))) {
+        .optional => if (p) |ptr| @intFromPtr(ptr) else 0,
+        .pointer => @intFromPtr(p),
+        else => @intCast(p),
+    };
+}
+
 fn FirstOrEmptyTuple(comptime T: type) type {
-    const fields = std.meta.fields(T);
-    return @Type(std.builtin.Type{ .@"struct" = .{
-        .is_tuple = true,
-        .fields = if (fields.len > 0) fields[0..1] else &.{},
-        .decls = &.{},
-        .layout = .auto,
-    } });
+    const fields = @typeInfo(T).@"struct";
+    if (fields.field_types.len == 0) return @TypeOf(.{});
+    return @Tuple(&.{fields.field_types[0]});
 }
 
 fn firstOrEmpty(t: anytype) FirstOrEmptyTuple(@TypeOf(t)) {
-    return if (std.meta.fields(@TypeOf(t)).len > 0)
+    return if (@typeInfo(@TypeOf(t)).@"struct".field_types.len > 0)
         .{t[0]}
     else
         .{};
@@ -1974,7 +1983,7 @@ pub fn waiterServe() void {
             if (gl_backend.get_current) |get_current| {
                 var prev_context: ?*const anyopaque = null;
                 var context_released = false;
-                while (waiter.requests()) |req| {
+                while (waiter.requests(common.io)) |req| {
                     switch (req) {
                         .BorrowContext => {
                             if (!context_released) {
@@ -1982,7 +1991,7 @@ pub fn waiterServe() void {
                                 context_released = true;
                                 _ = callRestNull(gl_backend.make_current[0], firstOrEmpty(params));
                             }
-                            waiter.respondWaitEaten(.ContextFree);
+                            waiter.respondWaitEaten(common.io, .ContextFree);
                         },
                     }
                 }
@@ -2111,7 +2120,7 @@ pub export fn glDrawElements(mode: gl.@"enum", count: gl.sizei, _type: gl.@"enum
 
     defer endFrame();
     if (beginFrame()) {
-        dispatchDebugDraw(instrumentDraw, .{ count, 1 }, gl.DrawElements, .{ mode, count, _type, indices });
+        dispatchDebugDraw(instrumentDraw, .{ count, 1 }, gl.DrawElements, .{ mode, count, _type, glPtr(indices) });
     } else gl.DrawElements(mode, count, _type, indices);
 }
 
@@ -2129,8 +2138,8 @@ pub export fn glDrawElementsInstanced(
 
     defer endFrame();
     if (beginFrame()) {
-        dispatchDebugDraw(instrumentDraw, .{ count, instanceCount }, gl.DrawElementsInstanced, .{ mode, count, _type, indices, instanceCount });
-    } else gl.DrawElementsInstanced(mode, count, _type, indices, instanceCount);
+        dispatchDebugDraw(instrumentDraw, .{ count, instanceCount }, gl.DrawElementsInstanced, .{ mode, count, _type, glPtr(indices), instanceCount });
+    } else gl.DrawElementsInstanced(mode, count, _type, glPtr(indices), instanceCount);
 }
 
 pub export fn glDrawElementsBaseVertex(
@@ -2147,8 +2156,8 @@ pub export fn glDrawElementsBaseVertex(
 
     defer endFrame();
     if (beginFrame()) {
-        dispatchDebugDraw(instrumentDraw, .{ count, 1 }, gl.DrawElementsBaseVertex, .{ mode, count, _type, indices, basevertex });
-    } else gl.DrawElementsBaseVertex(mode, count, _type, indices, basevertex);
+        dispatchDebugDraw(instrumentDraw, .{ count, 1 }, gl.DrawElementsBaseVertex, .{ mode, count, _type, glPtr(indices), basevertex });
+    } else gl.DrawElementsBaseVertex(mode, count, _type, glPtr(indices), basevertex);
 }
 
 pub export fn glDrawElementsInstancedBaseVertex(
@@ -2170,9 +2179,9 @@ pub export fn glDrawElementsInstancedBaseVertex(
             instrumentDraw,
             .{ count, instanceCount },
             gl.DrawElementsInstancedBaseVertex,
-            .{ mode, count, _type, indices, instanceCount, basevertex },
+            .{ mode, count, _type, glPtr(indices), instanceCount, basevertex },
         );
-    } else gl.DrawElementsInstancedBaseVertex(mode, count, _type, indices, instanceCount, basevertex);
+    } else gl.DrawElementsInstancedBaseVertex(mode, count, _type, glPtr(indices), instanceCount, basevertex);
 }
 
 pub export fn glDrawRangeElements(
@@ -2190,8 +2199,8 @@ pub export fn glDrawRangeElements(
 
     defer endFrame();
     if (beginFrame()) {
-        dispatchDebugDraw(instrumentDraw, .{ count, 1 }, gl.DrawRangeElements, .{ mode, start, end, count, _type, indices });
-    } else gl.DrawRangeElements(mode, start, end, count, _type, indices);
+        dispatchDebugDraw(instrumentDraw, .{ count, 1 }, gl.DrawRangeElements, .{ mode, start, end, count, _type, glPtr(indices) });
+    } else gl.DrawRangeElements(mode, start, end, count, _type, glPtr(indices));
 }
 
 pub export fn glDrawRangeElementsBaseVertex(
@@ -2210,8 +2219,8 @@ pub export fn glDrawRangeElementsBaseVertex(
 
     defer endFrame();
     if (beginFrame()) {
-        dispatchDebugDraw(instrumentDraw, .{ count, 1 }, gl.DrawRangeElementsBaseVertex, .{ mode, start, end, count, _type, indices, basevertex });
-    } else gl.DrawRangeElementsBaseVertex(mode, start, end, count, _type, indices, basevertex);
+        dispatchDebugDraw(instrumentDraw, .{ count, 1 }, gl.DrawRangeElementsBaseVertex, .{ mode, start, end, count, _type, glPtr(indices), basevertex });
+    } else gl.DrawRangeElementsBaseVertex(mode, start, end, count, _type, glPtr(indices), basevertex);
 }
 
 pub export fn glDrawElementsInstancedBaseVertexBaseInstance(
@@ -2234,9 +2243,9 @@ pub export fn glDrawElementsInstancedBaseVertexBaseInstance(
             instrumentDraw,
             .{ count, instanceCount },
             gl.DrawElementsInstancedBaseVertexBaseInstance,
-            .{ mode, count, _type, indices, instanceCount, basevertex, baseInstance },
+            .{ mode, count, _type, glPtr(indices), instanceCount, basevertex, baseInstance },
         );
-    } else gl.DrawElementsInstancedBaseVertexBaseInstance(mode, count, _type, indices, instanceCount, basevertex, baseInstance);
+    } else gl.DrawElementsInstancedBaseVertexBaseInstance(mode, count, _type, glPtr(indices), instanceCount, basevertex, baseInstance);
 }
 
 pub export fn glDrawElementsInstancedBaseInstance(
@@ -2258,9 +2267,9 @@ pub export fn glDrawElementsInstancedBaseInstance(
             instrumentDraw,
             .{ count, instanceCount },
             gl.DrawElementsInstancedBaseInstance,
-            .{ mode, count, _type, indices, instanceCount, baseInstance },
+            .{ mode, count, _type, glPtr(indices), instanceCount, baseInstance },
         );
-    } else gl.DrawElementsInstancedBaseInstance(mode, count, _type, indices, instanceCount, baseInstance);
+    } else gl.DrawElementsInstancedBaseInstance(mode, count, _type, glPtr(indices), instanceCount, baseInstance);
 }
 
 const IndirectCommand = extern struct {
@@ -2298,9 +2307,9 @@ pub export fn glDrawArraysIndirect(mode: gl.@"enum", indirect: ?*const IndirectC
             instrumentDraw,
             .{ @as(gl.sizei, @intCast(i.count)), @as(gl.sizei, @intCast(i.instanceCount)) },
             gl.DrawArraysIndirect,
-            .{ mode, indirect },
+            .{ mode, glPtr(indirect) },
         );
-    } else gl.DrawArraysIndirect(mode, indirect);
+    } else gl.DrawArraysIndirect(mode, glPtr(indirect));
 }
 
 pub export fn glDrawElementsIndirect(mode: gl.@"enum", _type: gl.@"enum", indirect: ?*const IndirectCommand) callconv(.c) void {
@@ -2316,9 +2325,9 @@ pub export fn glDrawElementsIndirect(mode: gl.@"enum", _type: gl.@"enum", indire
             instrumentDraw,
             .{ @as(gl.sizei, @intCast(i.count)), @as(gl.sizei, @intCast(i.instanceCount)) },
             gl.DrawElementsIndirect,
-            .{ mode, _type, indirect },
+            .{ mode, _type, glPtr(indirect) },
         );
-    } else gl.DrawElementsIndirect(mode, _type, indirect);
+    } else gl.DrawElementsIndirect(mode, _type, glPtr(indirect));
 }
 
 pub export fn glDrawArraysInstancedBaseInstance(
@@ -2356,7 +2365,7 @@ pub export fn glDrawTransformFeedback(mode: gl.@"enum", id: gl.uint) callconv(.c
         // get GL_TRANSFORM_FEEDBACK_PRIMITIVES_WRITTEN
         // SAFETY: assigned right after by OpenGL
         var primitiveCount: gl.int = undefined;
-        gl.GetQueryObjectiv(query, gl.QUERY_RESULT, &primitiveCount);
+        gl.GetQueryObjectiv(query, gl.QUERY_RESULT, @ptrCast(&primitiveCount));
         dispatchDebugDraw(instrumentDraw, .{ primitiveCount, 1 }, gl.DrawTransformFeedback, .{ mode, id });
     } else gl.DrawTransformFeedback(mode, id);
 }
@@ -2373,7 +2382,7 @@ pub export fn glDrawTransformFeedbackInstanced(mode: gl.@"enum", id: gl.uint, in
         // get GL_TRANSFORM_FEEDBACK_PRIMITIVES_WRITTEN
         // SAFETY: assigned right after by OpenGL
         var primitiveCount: gl.int = undefined;
-        gl.GetQueryObjectiv(query, gl.QUERY_RESULT, &primitiveCount);
+        gl.GetQueryObjectiv(query, gl.QUERY_RESULT, @ptrCast(&primitiveCount));
         dispatchDebugDraw(instrumentDraw, .{ primitiveCount, instanceCount }, gl.DrawTransformFeedbackInstanced, .{ mode, id, instanceCount });
     } else gl.DrawTransformFeedbackInstanced(mode, id, instanceCount);
 }
@@ -2390,7 +2399,7 @@ pub export fn glDrawTransformFeedbackStream(mode: gl.@"enum", id: gl.uint, strea
         // get GL_TRANSFORM_FEEDBACK_PRIMITIVES_WRITTEN
         // SAFETY: assigned right after by OpenGL
         var primitiveCount: gl.int = undefined;
-        gl.GetQueryObjectiv(query, gl.QUERY_RESULT, &primitiveCount);
+        gl.GetQueryObjectiv(query, gl.QUERY_RESULT, @ptrCast(&primitiveCount));
         dispatchDebugDraw(instrumentDraw, .{ primitiveCount, 1 }, gl.DrawTransformFeedbackStream, .{ mode, id, stream });
     } else gl.DrawTransformFeedbackStream(mode, id, stream);
 }
@@ -2407,7 +2416,7 @@ pub export fn glDrawTransformFeedbackStreamInstanced(mode: gl.@"enum", id: gl.ui
         // get GL_TRANSFORM_FEEDBACK_PRIMITIVES_WRITTEN
         // SAFETY: assigned right after by OpenGL
         var primitiveCount: gl.int = undefined;
-        gl.GetQueryObjectiv(query, gl.QUERY_RESULT, &primitiveCount);
+        gl.GetQueryObjectiv(query, gl.QUERY_RESULT, @ptrCast(&primitiveCount));
         dispatchDebugDraw(
             instrumentDraw,
             .{ primitiveCount, instanceCount },
@@ -2514,7 +2523,7 @@ fn wrapErrorHandling(comptime function: anytype, _args: anytype) void {
 
 fn defaultCompileShader(s: *decls.types.Service, source: decls.shaders.StagePayload, instrumented: CString, length: i32) callconv(.c) u8 {
     const service = frontend.fromOpaque(s);
-    if (current != service and waiter.request(.BorrowContext) != .ContextFree) {
+    if (current != service and waiter.request(common.io, .BorrowContext) != .ContextFree) {
         log.err("Could not request borrowing context from the drawing thead.", .{});
         return 3;
     }
@@ -2523,7 +2532,7 @@ fn defaultCompileShader(s: *decls.types.Service, source: decls.shaders.StagePayl
     const prev_context = switchContext(c_state.gl, service.context);
     defer {
         setContext(c_state.gl, prev_context);
-        waiter.eatingDone();
+        waiter.eatingDone(common.io);
     }
 
     const shader: gl.uint = @intCast(source.ref);
@@ -2550,7 +2559,7 @@ fn defaultCompileShader(s: *decls.types.Service, source: decls.shaders.StagePayl
 
     // SAFETY: assigned right after by OpenGL
     var info_length: gl.sizei = undefined;
-    gl.GetShaderiv(shader, gl.INFO_LOG_LENGTH, &info_length);
+    gl.GetShaderiv(shader, gl.INFO_LOG_LENGTH, @ptrCast(&info_length));
     if (info_length > 0) {
         const info_log: [*:0]gl.char = common.allocator.allocSentinel(gl.char, @intCast(info_length - 1), 0) catch |err| {
             log.err("Failed to allocate memory for shader info log: {any}", .{err});
@@ -2580,7 +2589,7 @@ fn defaultCompileShader(s: *decls.types.Service, source: decls.shaders.StagePayl
 
         // SAFETY: assigned right after by OpenGL
         var success: gl.int = undefined;
-        gl.GetShaderiv(shader, gl.COMPILE_STATUS, &success);
+        gl.GetShaderiv(shader, gl.COMPILE_STATUS, @ptrCast(&success));
         if (success == 0) {
             log.err("{} compilation failed", .{source.ref});
             return 1;
@@ -2593,14 +2602,14 @@ fn defaultGetCurrentSource(s: *decls.types.Service, _: ?*anyopaque, ref: u64, _:
     const service = frontend.fromOpaque(s);
     const c_state = state.getPtr(service.context) orelse return null;
 
-    if (current != service and waiter.request(.BorrowContext) != .ContextFree) {
+    if (current != service and waiter.request(common.io, .BorrowContext) != .ContextFree) {
         log.err("Could not request borrowing context from the drawing thead.", .{});
         return null;
     }
     const prev_context = switchContext(c_state.gl, service.context);
     defer {
         setContext(c_state.gl, prev_context);
-        waiter.eatingDone();
+        waiter.eatingDone(common.io);
     }
 
     const shader: gl.uint = @intCast(ref);
@@ -2608,7 +2617,7 @@ fn defaultGetCurrentSource(s: *decls.types.Service, _: ?*anyopaque, ref: u64, _:
     // SAFETY: assigned right after by OpenGL
     var length: gl.sizei = undefined;
     // TODO bind the correct context
-    gl.GetShaderiv(shader, gl.SHADER_SOURCE_LENGTH, &length);
+    gl.GetShaderiv(shader, gl.SHADER_SOURCE_LENGTH, @ptrCast(&length));
     if (length == 0) {
         log.err("{} has no source", .{shader});
         return null;
@@ -2627,14 +2636,14 @@ fn defaultLink(s: *decls.types.Service, self: decls.shaders.ProgramPayload) call
     const service = frontend.fromOpaque(s);
     const c_state = state.getPtr(service.context) orelse return 3;
 
-    if (current != service and waiter.request(.BorrowContext) != .ContextFree) {
+    if (current != service and waiter.request(common.io, .BorrowContext) != .ContextFree) {
         log.err("Could not request borrowing context from the drawing thead.", .{});
         return 3;
     }
     const prev_context = switchContext(c_state.gl, service.context);
     defer {
         setContext(c_state.gl, prev_context);
-        waiter.eatingDone();
+        waiter.eatingDone(common.io);
     }
 
     const program: gl.uint = @intCast(self.ref);
@@ -2650,7 +2659,7 @@ fn defaultLink(s: *decls.types.Service, self: decls.shaders.ProgramPayload) call
 
     // SAFETY: assigned right after by OpenGL
     var info_length: gl.sizei = undefined;
-    gl.GetProgramiv(program, gl.INFO_LOG_LENGTH, &info_length);
+    gl.GetProgramiv(program, gl.INFO_LOG_LENGTH, @ptrCast(&info_length));
     if (info_length > 0) {
         const info_log: [*:0]gl.char = common.allocator.allocSentinel(gl.char, @intCast(info_length - 1), 0) catch |err| {
             log.err("Failed to allocate memory for program info log: {any}", .{err});
@@ -2663,7 +2672,7 @@ fn defaultLink(s: *decls.types.Service, self: decls.shaders.ProgramPayload) call
 
         // SAFETY: assigned right after by OpenGL
         var success: gl.int = undefined;
-        gl.GetProgramiv(program, gl.LINK_STATUS, &success);
+        gl.GetProgramiv(program, gl.LINK_STATUS, @ptrCast(&success));
         if (success == 0) {
             log.err("Program {d} linking failed", .{program});
             return 1;
@@ -3572,7 +3581,7 @@ pub export fn glObjectLabel(identifier: gl.@"enum", name: gl.uint, length: gl.si
             else => {}, // TODO support other objects?
         }
     }
-    callIfLoaded("ObjectLabel", .{ identifier, name, length, label });
+    callIfLoaded("ObjectLabel", .{ identifier, name, length, label orelse @as([*:0]const u8, "") });
 }
 
 /// Set `size`, `identifier` and `name` to 0 to use this function for mapping physical paths to virtual paths.
@@ -3695,15 +3704,15 @@ pub export fn glDebugMessageInsert(
             else => {},
         }
     }
-    callIfLoaded("DebugMessageInsert", .{ source, _type, id, severity, length, buf });
+    callIfLoaded("DebugMessageInsert", .{ source, _type, id, severity, length, buf orelse @as([*:0]const u8, "") });
 }
 
 /// Calls a function from the OpenGL context if it is available
 pub fn callIfLoaded(comptime proc: String, a: anytype) VoidOrOptional(ReturnType(@field(gl, proc))) {
     const proc_proc = @field(gl, proc);
     const proc_ret = ReturnType(proc_proc);
-    const target_args = @typeInfo(@TypeOf(proc_proc)).@"fn".params.len;
-    const source_args = @typeInfo(@TypeOf(a)).@"struct".fields.len;
+    const target_args = @typeInfo(@TypeOf(proc_proc)).@"fn".param_types.len;
+    const source_args = @typeInfo(@TypeOf(a)).@"struct".field_types.len;
     if (target_args != source_args) {
         @compileError("Parameter count mismatch in callIfLoaded(\"" ++ proc ++ "\",...). Expected " ++
             (@as(u8, @truncate(target_args)) + '0') ++ ", got " ++ (@as(u8, @truncate(source_args)) + '0'));
@@ -3743,11 +3752,11 @@ fn ReturnType(t: anytype) type {
 }
 
 const ids_array = blk: {
-    const ids_decls = @typeInfo(ids).@"struct".decls;
+    const ids_decls = @typeInfo(ids).@"struct".decl_names;
     var command_count = 0;
     @setEvalBranchQuota(2000);
     for (ids_decls) |decl| {
-        if (std.mem.startsWith(u8, decl.name, "COMMAND_")) {
+        if (std.mem.startsWith(u8, decl, "COMMAND_")) {
             command_count += 1;
         }
     }
@@ -3755,8 +3764,8 @@ const ids_array = blk: {
     var i = 0;
     @setEvalBranchQuota(5000);
     for (ids_decls) |decl| {
-        if (std.mem.startsWith(u8, decl.name, "COMMAND_")) {
-            vals[i] = @field(ids, decl.name);
+        if (std.mem.startsWith(u8, decl, "COMMAND_")) {
+            vals[i] = @field(ids, decl);
             i += 1;
         }
     }
@@ -3790,9 +3799,9 @@ fn callConcatArgs(function: anytype, params: anytype, additional: anytype) Retur
     const ArgsT = std.meta.ArgsTuple(@typeInfo(@TypeOf(function)).pointer.child);
     // SAFETY: assigned in the loop
     var args_tuple: ArgsT = undefined;
-    const params_len = std.meta.fields(@TypeOf(params)).len;
-    const additional_len = std.meta.fields(@TypeOf(additional)).len;
-    if (params_len + additional_len != std.meta.fields(ArgsT).len) {
+    const params_len = @typeInfo(@TypeOf(params)).@"struct".field_types.len;
+    const additional_len = @typeInfo(@TypeOf(additional)).@"struct".field_types.len;
+    if (params_len + additional_len != @typeInfo(ArgsT).@"struct".field_types.len) {
         @compileError("The number of arguments does not match the function signature");
     }
     inline for (0..params_len + 1) |i| {
@@ -3810,8 +3819,8 @@ fn callRestNull(function: anytype, params: anytype) ReturnType(@TypeOf(function)
 
     // SAFETY: assigned in the loop
     var args_tuple: ArgsT = undefined;
-    const params_len = std.meta.fields(@TypeOf(params)).len;
-    inline for (0..std.meta.fields(ArgsT).len) |i| {
+    const params_len = @typeInfo(@TypeOf(params)).@"struct".field_types.len;
+    inline for (0..@typeInfo(ArgsT).@"struct".field_types.len) |i| {
         if (i < params_len) {
             args_tuple[i] = params[i];
         } else {
@@ -3978,7 +3987,7 @@ fn tagEvent(_: ?*const anyopaque, event: frontend.ResourceLocator.TagEvent, _: s
         @as(gl.@"enum", if (event.locator == .programs) gl.PROGRAM else gl.SHADER),
         @as(gl.uint, @intCast(event.ref)),
         @as(gl.int, if (event.action == .Assign) @intCast(name.len) else 0),
-        if (event.action == .Assign) name.ptr else null,
+        (if (event.action == .Assign) name.ptr else null) orelse @as([*:0]const u8, ""),
     });
     if (event.action == .Assign) {
         deshaderDebugMessage(
@@ -4203,7 +4212,7 @@ const default_instrument_clients = blk: {
     var count = 0;
     const i_decls = std.meta.declarations(gl_instruments);
     for (i_decls) |decl| {
-        const instr_def = @field(gl_instruments, decl.name);
+        const instr_def = @field(gl_instruments, decl);
         if ((@typeInfo(instr_def) != .@"struct")) {
             //probabaly not an instrument definition
             continue;
@@ -4212,7 +4221,7 @@ const default_instrument_clients = blk: {
     }
     var instrs: [count]decls.instrumentation.InstrumentClient = undefined;
     for (i_decls, 0..) |decl, i| {
-        const instr_def = @field(gl_instruments, decl.name);
+        const instr_def = @field(gl_instruments, decl);
         if ((@typeInfo(instr_def) != .@"struct")) {
             //probabaly not an instrument definition
             continue;

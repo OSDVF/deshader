@@ -24,11 +24,11 @@ pub fn createShader(source: []const u8, typ: gl.@"enum") c_uint {
 
     // SAFETY: assigned right after by GL
     var status: gl.int = undefined;
-    gl.GetShaderiv(shader, gl.COMPILE_STATUS, &status);
+    gl.GetShaderiv(shader, gl.COMPILE_STATUS, @ptrCast(&status));
 
     // SAFETY: assigned right after by GL
     var info_length: gl.sizei = undefined;
-    gl.GetShaderiv(shader, gl.INFO_LOG_LENGTH, &info_length);
+    gl.GetShaderiv(shader, gl.INFO_LOG_LENGTH, @ptrCast(&info_length));
     if (std.heap.page_allocator.allocSentinel(u8, @intCast(info_length), 0)) |info_log| {
         defer std.heap.page_allocator.free(info_log);
         gl.GetShaderInfoLog(shader, info_length, &info_length, info_log.ptr);
@@ -55,11 +55,11 @@ pub fn linkProgram(program: gl.uint) void {
 
     // SAFETY: assigned right after by GL
     var status: gl.int = undefined;
-    gl.GetProgramiv(program, gl.LINK_STATUS, &status);
+    gl.GetProgramiv(program, gl.LINK_STATUS, @ptrCast(&status));
 
     // SAFETY: assigned right after by GL
     var info_length: gl.sizei = undefined;
-    gl.GetProgramiv(program, gl.INFO_LOG_LENGTH, &info_length);
+    gl.GetProgramiv(program, gl.INFO_LOG_LENGTH, @ptrCast(&info_length));
     if (std.heap.page_allocator.allocSentinel(u8, @intCast(info_length), 0)) |info_log| {
         defer std.heap.page_allocator.free(info_log);
         gl.GetProgramInfoLog(program, info_length, &info_length, info_log.ptr);

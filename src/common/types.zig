@@ -2,8 +2,8 @@ const std = @import("std");
 
 pub fn convert(from: anytype, to: anytype) @TypeOf(to) {
     var result = to;
-    inline for (std.meta.fields(@TypeOf(from))) |field| {
-        @field(result, field.name) = @field(from, field.name);
+    inline for (@typeInfo(@TypeOf(from)).@"struct".field_names) |field_name| {
+        @field(result, field_name) = @field(from, field_name);
     }
     return result;
 }

@@ -32,7 +32,7 @@ pub fn serverStart(port: u16) !void {
     server_thread = try std.Thread.spawn(.{
         .allocator = common.allocator,
     }, serverThread, .{port});
-    server_thread.?.setName("LangSrv") catch {};
+    server_thread.?.setName(common.io, "LangSrv") catch {};
 }
 
 pub fn serverStop() !void {
@@ -53,7 +53,7 @@ pub fn serverThread(port: u16) !void {
     var gpa = common.GPA.init;
     defer _ = gpa.deinit();
     // the return value of analyzer.main.run() does not contain any specific information in case of running as server
-    _ = try analyzer.main.run(gpa.allocator(), &state, .{
+    _ = try analyzer.main.run(common.io, gpa.allocator(), &state, .{
         .channel = .{ .ws = port },
         .scheme = uri_scheme ++ ":",
         .allow_reinit = true,

@@ -1,35 +1,38 @@
 const std = @import("std");
 const options = @import("options");
 
-pub fn main() !void {
-    var gpa = std.heap.GeneralPurposeAllocator(.{}).init;
+pub fn main(init: std.process.Init) !void {
+    var gpa = std.heap.DebugAllocator(.{}).init;
+    defer _ = gpa.deinit();
     const allocator = gpa.allocator();
 
-    const base_dir = try std.fs.selfExeDirPathAlloc(allocator);
+    const base_dir = try std.process.executableDirPathAlloc(init.io, allocator);
+    defer allocator.free(base_dir);
 
     for (options.exampleNames) |example_name| {
         const example_path = try std.fs.path.join(allocator, &.{ base_dir, "deshader-examples", example_name });
+        defer allocator.free(example_path);
         std.log.debug("spawning {s}", .{example_path});
-        var child_process = std.process.Child.init(&.{example_path}, allocator);
+        var child_process = try std.process.spawn(init.io, .{ .argv = &.{example_path} });
 
-        printResult(try child_process.spawnAndWait());
+        printResult(try child_process.wait(init.io));
     }
 }
 
 fn printResult(term: std.process.Child.Term) void {
     switch (term) {
-        .Exited => |result| {
+        .exited => |result| {
             if (result != 0) {
                 std.log.warn("child exited with status code {}", .{result});
             }
         },
-        .Signal => |signal| {
+        .signal => |signal| {
             std.log.warn("child exited with signal {}", .{signal});
         },
-        .Stopped => |signal| {
+        .stopped => |signal| {
             std.log.warn("child stopped with signal {}", .{signal});
         },
-        .Unknown => |status| {
+        .unknown => |status| {
             std.log.warn("child exited with unknown status {}", .{status});
         },
     }

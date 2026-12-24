@@ -1000,13 +1000,13 @@ pub const Symbol = struct {
             return switch (self) {
                 .basic => |basic| {
                     return .{
-                        .basic = try allocator.dupeZ(u8, basic),
+                        .basic = try allocator.dupeSentinel(u8, basic, 0),
                     };
                 },
                 .array => |array| {
                     return .{
-                        .basic = try allocator.dupeZ(u8, array.base),
-                        .array = try allocator.dupeZ(usize, array.dim),
+                        .basic = try allocator.dupeSentinel(u8, array.base, 0),
+                        .array = try allocator.dupeSentinel(usize, array.dim, 0),
                     };
                 },
             };

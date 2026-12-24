@@ -100,12 +100,12 @@ fn addSourceBreakpoint(
     return .{
         .id = result.id,
         .verified = result.verified,
-        .message = if (result.message) |m| try common.allocator.dupeZ(u8, m) else null,
+        .message = if (result.message) |m| try common.allocator.dupeSentinel(u8, m, 0) else null,
         .line = result.line orelse 0,
         .column = result.column orelse 0,
         .end_line = result.endLine orelse 0,
         .end_column = result.endColumn orelse 0,
-        .reason = if (result.reason) |r| try common.allocator.dupeZ(u8, r) else null,
+        .reason = if (result.reason) |r| try common.allocator.dupeSentinel(u8, r, 0) else null,
     };
 }
 
@@ -113,7 +113,7 @@ pub export fn deshaderClearSourceBreakpoints(service: *Service, ref: u64, part: 
     frontend.fromOpaque(service).clearBreakpoints(frontend.ResourceLocator.fromSourceRef(@enumFromInt(ref), part)) catch |err| {
         log.err(err_format, .{ @src().fn_name, err });
         if (@errorReturnTrace()) |trace|
-            std.debug.dumpStackTrace(trace.*);
+            std.debug.dumpErrorReturnTrace(trace);
     };
 }
 
@@ -121,7 +121,7 @@ pub export fn deshaderClearStageBreakpoints(service: *Service, ref: u64) callcon
     frontend.fromOpaque(service).clearStageBreakpoints(frontend.ResourceLocator.fromSourceRef(@enumFromInt(ref), 0)) catch |err| {
         log.err(err_format, .{ @src().fn_name, err });
         if (@errorReturnTrace()) |trace|
-            std.debug.dumpStackTrace(trace.*);
+            std.debug.dumpErrorReturnTrace(trace);
     };
 }
 
@@ -211,7 +211,7 @@ pub export fn deshaderRemoveBreakpoint(service: *Service, ref: u64, part: usize,
     frontend.fromOpaque(service).removeBreakpoint(frontend.ResourceLocator.fromSourceRef(@enumFromInt(ref), part), id) catch |err| {
         log.err(err_format, .{ @src().fn_name, err });
         if (@errorReturnTrace()) |trace|
-            std.debug.dumpStackTrace(trace.*);
+            std.debug.dumpErrorReturnTrace(trace);
     };
 }
 
@@ -220,7 +220,7 @@ pub export fn deshaderUntag(path: [*:0]const u8, dir: bool) callconv(.c) usize {
     backends.gl.current.Shaders.untag(std.mem.span(path), dir) catch |err| {
         log.err(err_format, .{ @src().fn_name, err });
         if (@errorReturnTrace()) |trace|
-            std.debug.dumpStackTrace(trace.*);
+            std.debug.dumpErrorReturnTrace(trace);
         return @intFromError(err);
     };
     return 0;
@@ -230,7 +230,7 @@ pub export fn deshaderRemoveStage(ref: u64) callconv(.c) usize {
     backends.gl.current.Shaders.remove(@enumFromInt(ref)) catch |err| {
         log.err(err_format, .{ @src().fn_name, err });
         if (@errorReturnTrace()) |trace|
-            std.debug.dumpStackTrace(trace.*);
+            std.debug.dumpErrorReturnTrace(trace);
         return @intFromError(err);
     };
     return 0;
@@ -250,7 +250,7 @@ pub export fn deshaderTag(ref: u64, part_index: usize, path: [*:0]const u8, if_e
     _ = backends.gl.current.Shaders.assignTag(@enumFromInt(ref), part_index, std.mem.span(path), if_exists) catch |err| {
         log.err(err_format, .{ @src().fn_name, err });
         if (@errorReturnTrace()) |trace|
-            std.debug.dumpStackTrace(trace.*);
+            std.debug.dumpErrorReturnTrace(trace);
         return @intFromError(err);
     };
     return 0;
@@ -264,7 +264,7 @@ pub export fn deshaderPhysicalWorkspace(virt: [*:0]const u8, physical: [*:0]cons
     } catch |err| {
         log.err(err_format, .{ @src().fn_name, err });
         if (@errorReturnTrace()) |trace|
-            std.debug.dumpStackTrace(trace.*);
+            std.debug.dumpErrorReturnTrace(trace);
         return @intFromError(err);
     };
     return 0;
@@ -274,13 +274,13 @@ pub export fn deshaderTaggedProgram(payload: ProgramPayload, behavior: ExistsBeh
     backends.gl.current.programCreateUntagged(payload) catch |err| {
         log.err(err_format, .{ @src().fn_name, err });
         if (@errorReturnTrace()) |trace|
-            std.debug.dumpStackTrace(trace.*);
+            std.debug.dumpErrorReturnTrace(trace);
         return @intFromError(err);
     };
     _ = backends.gl.current.Programs.assignTag(@enumFromInt(payload.ref), 0, std.mem.span(payload.path.?), behavior) catch |err| {
         log.err(err_format, .{ @src().fn_name, err });
         if (@errorReturnTrace()) |trace|
-            std.debug.dumpStackTrace(trace.*);
+            std.debug.dumpErrorReturnTrace(trace);
         return @intFromError(err);
     };
     return 0;
@@ -292,7 +292,7 @@ pub export fn deshaderTaggedSources(payload: StagePayload, if_exists: ExistsBeha
     backends.gl.current.stageCreateUntagged(payload) catch |err| {
         log.err(err_format, .{ @src().fn_name, err });
         if (@errorReturnTrace()) |trace|
-            std.debug.dumpStackTrace(trace.*);
+            std.debug.dumpErrorReturnTrace(trace);
         return @intFromError(err);
     };
     for (0..payload.count) |i| {
@@ -300,7 +300,7 @@ pub export fn deshaderTaggedSources(payload: StagePayload, if_exists: ExistsBeha
             _ = backends.gl.current.Programs.assignTag(@enumFromInt(payload.ref), i, std.mem.span(path), if_exists) catch |err| {
                 log.err(err_format, .{ @src().fn_name, err });
                 if (@errorReturnTrace()) |trace|
-                    std.debug.dumpStackTrace(trace.*);
+                    std.debug.dumpErrorReturnTrace(trace);
                 return @intFromError(err);
             };
         }
@@ -341,15 +341,16 @@ pub fn DllMain(
     instance: std.os.windows.HINSTANCE,
     reason: std.os.windows.DWORD,
     reserved: std.os.windows.LPVOID,
-) callconv(std.os.windows.WINAPI) std.os.windows.BOOL {
+) callconv(std.lang.CallingConvention.winapi) std.os.windows.BOOL {
     _ = instance;
     _ = reserved;
 
-    if (builtin.os.tag == .windows) {
-        const windows = @cImport(if (builtin.os.tag == .windows) @cInclude("windows.h"));
+    if (builtin.target.os.tag == .windows) {
+        const DLL_PROCESS_DETACH = 0;
+        const DLL_PROCESS_ATTACH = 1;
         switch (reason) {
-            windows.DLL_PROCESS_ATTACH => wrapErrorRunOnLoad(),
-            windows.DLL_PROCESS_DETACH => finalize(),
+            DLL_PROCESS_ATTACH => wrapErrorRunOnLoad(),
+            DLL_PROCESS_DETACH => finalize(),
             else => {},
         }
     }
@@ -402,7 +403,7 @@ fn runOnLoad() !void {
     }
     try frontend.initStatic(common.allocator);
 
-    var configs = std.ArrayListUnmanaged(commands.MutliListener.Config){};
+    var configs = std.ArrayListUnmanaged(commands.MutliListener.Config).empty;
     defer configs.deinit(common.allocator);
     const default = try parseConfigAlloc(common.env.get(common.env_prefix ++ "COMMANDS") orelse
         common.default_ws_url, common.default_ws_url, common.default_ws_port_n);
@@ -448,7 +449,7 @@ fn wrapErrorRunOnLoad() callconv(.c) void {
     runOnLoad() catch |err| {
         log.err("Initialization error: {any}", .{err});
         if (@errorReturnTrace()) |trace| {
-            std.debug.dumpStackTrace(trace.*);
+            std.debug.dumpErrorReturnTrace(trace);
         }
     };
 }
@@ -464,7 +465,7 @@ fn parseConfigAlloc(uri: ?String, default: String, default_port: u16) !commands.
     else
         std.Uri.parse(default) catch unreachable;
     return .{
-        .host = try std.fmt.allocPrint(common.allocator, "{raw}", .{(parsed.host orelse (std.Uri.parse(default) catch unreachable).host.?)}),
+        .host = try std.fmt.allocPrint(common.allocator, "{}", .{std.fmt.alt(parsed.host orelse (std.Uri.parse(default) catch unreachable).host.?, .formatRaw)}),
         .port = parsed.port orelse default_port,
         .protocol = if (std.ascii.eqlIgnoreCase(parsed.scheme, "ws")) .WS else .HTTP,
     };

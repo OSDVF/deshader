@@ -13,7 +13,7 @@ pub fn EventDispatcher(comptime Event: type, comptime Async: bool) type {
         queue: if (Async) std.ArrayListUnmanaged(struct {
             event: Event,
             arena: std.heap.ArenaAllocator,
-            from: if (builtin.mode == .Debug) ?*std.builtin.StackTrace else void,
+            from: if (builtin.optimize == .debug) ?*std.builtin.StackTrace else void,
         }) else void = if (Async) .empty,
 
         const Self = @This();
@@ -56,7 +56,7 @@ pub fn EventDispatcher(comptime Event: type, comptime Async: bool) type {
         pub fn dispatchAsync(self: *Self, event: Event, arena: std.heap.ArenaAllocator) !void {
             try self.queue.append(
                 self.allocator,
-                .{ .event = event, .arena = arena, .from = if (builtin.mode == .Debug) @errorReturnTrace() else null },
+                .{ .event = event, .arena = arena, .from = if (builtin.optimize == .debug) @errorReturnTrace() else null },
             );
         }
 

@@ -19,15 +19,7 @@ const options = @import("options");
 const builtin = @import("builtin");
 const common = @import("common");
 const log = common.log;
-const c = @cImport({
-    if (builtin.os.tag == .windows) {
-        @cInclude("windows.h");
-        @cInclude("GL/gl.h"); // Letter case is important (when cross-compiling from Linux)
-    } else {
-        @cDefine("_GNU_SOURCE", "1");
-        @cInclude("dlfcn.h");
-    }
-});
+const c = @import("c_sys");
 const gl_backend = @import("../backends/gl.zig");
 
 const String = []const u8;
@@ -221,33 +213,18 @@ pub const APIs = struct {
 };
 
 fn GlBackendUnion() type {
-    const fieldInfos = std.meta.declarations(APIs.gl);
-    var enumDecls: [fieldInfos.len]std.builtin.Type.EnumField = undefined;
-    var unionDecls: [fieldInfos.len]std.builtin.Type.UnionField = undefined;
-    var empty = [_]std.builtin.Type.Declaration{};
-    for (fieldInfos, 0..) |field, i| {
-        enumDecls[i] = .{ .name = field.name, .value = i };
-        unionDecls[i] = .{
-            .name = field.name,
-            .type = @field(APIs.gl, field.name).MakeCurrentParams,
-            .alignment = 0,
-        };
+    const field_infos = std.meta.declarations(APIs.gl);
+    var names: [field_infos.len][:0]const u8 = undefined;
+    var types: [field_infos.len]type = undefined;
+    const TagInt = std.math.IntFittingRange(0, field_infos.len - 1);
+    var values: [field_infos.len]TagInt = undefined;
+    for (field_infos, 0..) |field, i| {
+        names[i] = field;
+        types[i] = @field(APIs.gl, field).MakeCurrentParams;
+        values[i] = @intCast(i);
     }
-    return @Type(std.builtin.Type{
-        .@"union" = .{
-            .tag_type = @Type(std.builtin.Type{
-                .@"enum" = .{
-                    .tag_type = std.math.IntFittingRange(0, fieldInfos.len - 1),
-                    .fields = &enumDecls,
-                    .decls = &empty,
-                    .is_exhaustive = true,
-                },
-            }),
-            .decls = &empty,
-            .fields = &unionDecls,
-            .layout = .auto,
-        },
-    });
+    const Tag = @Enum(TagInt, .exhaustive, &names, &values);
+    return @Union(.auto, Tag, &names, &types, &@splat(.{}));
 }
 
 pub const GlBackend = GlBackendUnion();
@@ -392,11 +369,11 @@ const _gl_libs = _platform_gl_libs ++ .{APIs.gl.custom};
 
 /// Lists all exported declarations inside backends/shaders.zig and creates a map from procedure name to procedure pointer
 pub const intercepted = blk: {
-    const decls = @typeInfo(gl_backend).@"struct".decls ++ @typeInfo(gl_backend.context_procs).@"struct".decls;
+    const decls = @typeInfo(gl_backend).@"struct".decl_names ++ @typeInfo(gl_backend.context_procs).@"struct".decl_names;
 
     var count = 0;
     for (decls) |decl| {
-        if (std.mem.startsWith(u8, decl.name, "gl") or std.mem.startsWith(u8, decl.name, "egl")) {
+        if (std.mem.startsWith(u8, decl, "gl") or std.mem.startsWith(u8, decl, "egl")) {
             count += 1;
         }
     }
@@ -404,13 +381,13 @@ pub const intercepted = blk: {
     var procs: [count]struct { String, gl.PROC } = undefined;
     var names2: [count]?String = undefined;
     for (decls) |proc| {
-        if (std.mem.startsWith(u8, proc.name, "gl") or std.mem.startsWith(u8, proc.name, "egl")) {
+        if (std.mem.startsWith(u8, proc, "gl") or std.mem.startsWith(u8, proc, "egl")) {
             defer i += 1;
-            names2[i] = proc.name;
+            names2[i] = proc;
             procs[i] = .{
-                proc.name,
+                proc,
                 // depends on every declaration in backends/gl.zig to be a function or a private struct (so not listed here). It cannot be pub struct
-                if (@hasDecl(gl_backend, proc.name)) @field(gl_backend, proc.name) else @field(gl_backend.context_procs, proc.name),
+                if (@hasDecl(gl_backend, proc)) @field(gl_backend, proc) else @field(gl_backend.context_procs, proc),
             };
         }
     }
@@ -424,25 +401,25 @@ pub const all_exported_names = _known_gl_loaders ++ intercepted.names;
 pub fn loadGlLib() !void {
     const customLib = common.env.get(common.env_prefix ++ "GL_LIBS");
     {
-        var names = std.ArrayList(String).init(common.allocator);
+        var names: std.ArrayList(String) = .empty;
         if (customLib) |lib_name| {
             var split = std.mem.splitScalar(u8, lib_name, ':');
             while (split.next()) |name| {
-                try names.append(name);
+                try names.append(common.allocator, name);
             }
         }
-        APIs.gl.custom.names = try names.toOwnedSlice();
+        APIs.gl.custom.names = try names.toOwnedSlice(common.allocator);
     }
     const customProcLoaders = common.env.get(common.env_prefix ++ "GL_PROC_LOADERS");
-    var names = std.ArrayList(String).init(common.allocator);
+    var names: std.ArrayList(String) = .empty;
     if (customProcLoaders != null) {
         var it = std.mem.splitScalar(u8, customProcLoaders.?, ':');
         while (it.next()) |name| {
-            names.append(name) catch |err|
+            names.append(common.allocator, name) catch |err|
                 log.err("Failed to allocate memory for custom GL procedure loader name: {any}", .{err});
         }
     }
-    APIs.gl.custom.possible_loaders = try names.toOwnedSlice();
+    APIs.gl.custom.possible_loaders = try names.toOwnedSlice(common.allocator);
 
     const substitute_name = common.env.get(common.env_prefix ++ "SUBSTITUTE_LOADER");
     if (substitute_name != null) {
@@ -477,7 +454,7 @@ pub fn loadGlLib() !void {
                 gl_lib.lib = lib;
                 if (options.logInterception) log.debug("Loaded library {s}", .{full_lib_name});
                 for (gl_lib.possible_loaders) |loader| {
-                    const loaderZ = try common.allocator.dupeZ(u8, loader);
+                    const loaderZ = try common.allocator.dupeSentinel(u8, loader, 0);
                     defer common.allocator.free(loaderZ);
                     if (gl_lib.lib.?.lookup(GetProcAddressSignature, loaderZ)) |proc| {
                         gl_lib.loader = proc;
@@ -537,7 +514,7 @@ fn loadNotDeshaderLibrary(original_name: []const u8) !DynLib {
         // The original dll must be firstly renamed to prevent recursive hooking
         const renamed_name = try std.mem.concat(common.allocator, u8, &.{ "original.", std.fs.path.basename(original_name) });
         try renamed_libs.append(common.allocator, renamed_name);
-        try common.symlinkOrCopy(std.fs.cwd(), original_name, renamed_name);
+        try common.symlinkOrCopy(std.Io.Dir.cwd(), original_name, renamed_name);
         return DynLib.open(renamed_name);
     } else {
         // On Linux we use LD_PRELOAD so there is no conflict with original name
@@ -546,12 +523,13 @@ fn loadNotDeshaderLibrary(original_name: []const u8) !DynLib {
 }
 
 pub fn deinit() void {
-    const cwd = std.fs.cwd().fd;
+    const cwd = std.Io.Dir.cwd().handle;
     defer renamed_libs.deinit(common.allocator);
     defer common.allocator.free(APIs.gl.custom.names);
     defer common.allocator.free(APIs.gl.custom.possible_loaders);
+    _ = cwd;
     for (renamed_libs.items) |lib| {
-        std.posix.unlinkat(cwd, lib, if (builtin.os.tag == .linux) std.posix.AT.SYMLINK_NOFOLLOW else 0) catch |err|
+        std.Io.Dir.cwd().deleteFile(common.io, lib) catch |err|
             log.err("Could not delete renamed lib {s}: {}", .{ lib, err });
     }
     if (!ignored) {

@@ -17,18 +17,19 @@ const std = @import("std");
 const log = @import("log.zig").DeshaderLog;
 const builtin = @import("builtin");
 
-const c = @cImport({
-    @cInclude("stdlib.h"); //setenv or _putenv_s, unsetenv
-    @cInclude("string.h"); //strerror
-});
+const c = @import("c_sys");
 
 /// SAFETY: call init() to assign
-var env: std.process.EnvMap = undefined;
+var env: std.process.Environ.Map = undefined;
 /// SAFETY: call init() to assign
 var allocator: std.mem.Allocator = undefined;
 
 pub fn init(allocat: std.mem.Allocator) !void {
-    env = try std.process.getEnvMap(allocat);
+    const environ: std.process.Environ = .{ .block = if (builtin.target.os.tag == .windows)
+        .global
+    else
+        .{ .slice = std.mem.span(@as([*:null]const ?[*:0]const u8, @ptrCast(std.c.environ))) } };
+    env = try std.process.Environ.createMap(environ, allocat);
     allocator = allocat;
 }
 
@@ -38,7 +39,7 @@ pub fn deinit() void {
 
 const String = []const u8;
 
-pub fn getMap() *const std.process.EnvMap {
+pub fn getMap() *const std.process.Environ.Map {
     return &env;
 }
 
@@ -86,7 +87,7 @@ pub fn remove(name: String) void {
             log.err("Failed to remove env {s}: {s}", .{ name, c.strerror(@intFromEnum(std.posix.errno(result))) });
         }
     }
-    env.remove(name);
+    _ = env.swapRemove(name);
 }
 
 pub fn get(name: String) ?String {
@@ -109,17 +110,17 @@ pub fn appendListWith(name: String, value: String, separator: String) !void {
 pub fn removeList(name: String, needle: String) !void {
     if (env.get(name)) |old| {
         var it = std.mem.splitScalar(u8, old, ':');
-        var new = std.ArrayList(u8).init(allocator);
-        defer new.deinit();
+        var new: std.ArrayList(u8) = .empty;
+        defer new.deinit(allocator);
 
         while (it.next()) |part| {
             if (std.mem.eql(u8, part, needle)) {
                 continue;
             }
             if (new.items.len > 0) {
-                try new.append(':');
+                try new.append(allocator, ':');
             }
-            try new.appendSlice(part);
+            try new.appendSlice(allocator, part);
         }
         if (new.items.len == 0) {
             remove(name);

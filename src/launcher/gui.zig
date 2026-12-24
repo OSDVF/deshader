@@ -26,9 +26,7 @@ const extended_wv = @import("extended_wv.zig");
 
 const log = std.log.scoped(.GUI);
 
-const C = @cImport(if (builtin.os.tag == .linux) {
-    @cInclude("gtk/gtk.h");
-});
+const C = @import("c_launcher");
 
 const String = []const u8;
 const ZString = [:0]const u8;
@@ -36,13 +34,19 @@ const ZString = [:0]const u8;
 pub fn getProductJson(allocator: std.mem.Allocator, https: bool, srv_authority: String, comm_url: ?String) !String {
     const comm_uri: ?std.Uri = if (comm_url) |h| try std.Uri.parse(h) else null;
     // TODO probe the https://open-vsx.org and do not use it if not available (vscode would not even work without the gallery)
-    const comm_authority = if (comm_uri) |u| try std.fmt.allocPrint(allocator, "{+}", .{u}) else null;
+    const comm_authority = if (comm_uri) |u| authority: {
+        var aw: std.Io.Writer.Allocating = .init(allocator);
+        defer aw.deinit();
+        if (u.host) |h| try h.formatHost(&aw.writer);
+        if (u.port) |port| try aw.writer.print(":{d}", .{port});
+        break :authority try aw.toOwnedSlice();
+    } else null;
     defer if (comm_authority) |a| allocator.free(a);
 
     const name = if (comm_authority) |c| try std.fmt.allocPrint(allocator, "Deshader {s}", .{c}) else null;
     defer if (name) |n| allocator.free(n);
 
-    return try std.json.stringifyAlloc(allocator, .{
+    return try std.json.Stringify.valueAlloc(allocator, .{
         .productConfiguration = .{
             .nameShort = "Deshader Editor",
             .nameLong = "Deshader Integrated Editor",
@@ -121,27 +125,24 @@ fn resolveMime(path: String) String {
 fn decompress(allocator: std.mem.Allocator, comptime file: String, dll_path: String, compressed_or_content: anytype) ![]u8 {
     const max_file_size = 20 * 1024 * 1024;
     const f_address = file[options.editor_dir.len..];
-    if (builtin.mode == .Debug) {
-        var dll_dir: ?std.fs.Dir = if (builtin.mode == .Debug) if (std.fs.path.dirname(dll_path)) |d|
-            try std.fs.cwd().openDir(d, .{})
-        else
-            null else null;
-        defer if (dll_dir) |*d| d.close();
-        const handle = try if (dll_dir) |d| d.openFile(options.editor_dir_relative ++ f_address, .{}) else std.fs.cwd().openFile(file, .{});
-        defer handle.close();
-        return try handle.readToEndAlloc(allocator, max_file_size);
+    _ = dll_path;
+    if (builtin.optimize == .debug) {
+        var handle = try std.Io.Dir.cwd().openFile(common.io, options.editor_dir_absolute ++ f_address, .{});
+        defer handle.close(common.io);
+        var buf: [4096]u8 = undefined;
+        var reader_wrap = handle.reader(common.io, &buf);
+        return try reader_wrap.interface.allocRemaining(allocator, .limited(max_file_size));
     } else {
-        var stream = std.io.fixedBufferStream(compressed_or_content);
-        const reader = stream.reader();
-        var decompressor = std.compress.zlib.decompressor(reader);
-        var decompressed = decompressor.reader();
-        return try decompressed.readAllAlloc(allocator, max_file_size);
+        var reader: std.Io.Reader = .fixed(compressed_or_content);
+        var window: [std.compress.flate.max_window_len]u8 = undefined;
+        var decompressor = std.compress.flate.Decompress.init(&reader, .zlib, &window);
+        return try decompressor.reader.allocRemaining(allocator, .limited(max_file_size));
     }
 }
 
 const Handler = struct {
     fn additionalHandler(_: *positron.Provider(@This()), req: *httpz.Request, res: *httpz.Response) void {
-        if (std.ascii.indexOfIgnoreCase(req.url.path, "deshader-vscode/dist") != null) {
+        if (std.ascii.findIgnoreCase(req.url.path, "deshader-vscode/dist") != null) {
             res.header("Cache-Control", "max-age=0, public");
         } else res.header("Cache-Control", "max-age=1800, public");
     }
@@ -156,7 +157,7 @@ const Provider = positron.Provider(Handler);
 const ext_js_address = "/deshader-vscode/dist/extension.js";
 // basicaly a HTTP server
 pub fn createEditorProvider(port: u16, commands_uri: ?String, lsp_host: ?String) !*Provider {
-    var provider = try Provider.create(common.allocator, .{ .port = port }, .{}, .{});
+    var provider = try Provider.create(common.allocator, common.io, .{ .address = .localhost(port) }, .{}, .{});
     const allocator = provider.arena.allocator();
     provider.server.handler.allowed_origins = std.BufSet.init(common.allocator);
 
@@ -171,16 +172,13 @@ pub fn createEditorProvider(port: u16, commands_uri: ?String, lsp_host: ?String)
     }
     try provider.router.tryGet("/deshader-vscode/*", Provider.DirContext.handle, .{ .data = provider.dir });
 
-    const dll_path = if (builtin.mode == .Debug) try resolveSelfDllTarget(allocator) else "";
+    const dll_path = if (builtin.optimize == .debug) try resolveSelfDllTarget(allocator) else "";
 
-    defer if (builtin.mode == .Debug) allocator.free(dll_path);
-    if (builtin.mode == .Debug) {
+    defer if (builtin.optimize == .debug) allocator.free(dll_path);
+    if (builtin.optimize == .debug) {
         // Let the provider read the files at runtime in debug mode
-        const editor_dir_path = try std.fs.path.join(allocator, if (std.fs.path.dirname(dll_path)) |d|
-            &.{ d, options.editor_dir_relative }
-        else
-            &.{options.editor_dir});
-        try provider.dir.embedded.append(.{ .address = "/", .path = editor_dir_path, .resolveMime = &resolveMime });
+        const editor_dir_path = options.editor_dir_absolute;
+        try provider.dir.embedded.append(allocator, .{ .address = "/", .path = editor_dir_path, .resolveMime = &resolveMime });
     }
     inline for (options.files) |file| {
         @setEvalBranchQuota(5000);
@@ -188,22 +186,22 @@ pub fn createEditorProvider(port: u16, commands_uri: ?String, lsp_host: ?String)
         const fileExt = if (lastDot != null) file[lastDot.? + 1 ..] else "";
         const mime_type = resolveMime(file);
 
-        if (builtin.mode != .Debug and
-            comptime (std.ascii.indexOfIgnoreCase(fileExt, "map") != null or std.ascii.indexOfIgnoreCase(fileExt, "ts") != null))
+        if (builtin.optimize != .debug and
+            comptime (std.ascii.findIgnoreCase(fileExt, "map") != null or std.ascii.findIgnoreCase(fileExt, "ts") != null))
         {
             comptime continue; // Do not include sourcemaps in release builds
         }
 
         const f_address = file[options.editor_dir.len..];
         // assume all paths start with `options.editor_dir`
-        const compressed_or_content = if (builtin.mode != .Debug) @embedFile(file);
+        const compressed_or_content = if (builtin.optimize != .debug) @embedFile(file);
         if (std.ascii.eqlIgnoreCase(f_address, ext_js_address)) {
             const decompressed_data = try decompress(allocator, file, dll_path, compressed_or_content);
             defer allocator.free(decompressed_data);
             // Inject editor config into Deshader extension
             // Construct editor base url and config JSON
             if (lsp_host != null or commands_uri != null) {
-                const json = try std.json.stringifyAlloc(allocator, .{
+                const json = try std.json.Stringify.valueAlloc(allocator, .{
                     .commands = commands_uri,
                     .lsp = lsp_host,
                 }, .{});
@@ -214,17 +212,17 @@ pub fn createEditorProvider(port: u16, commands_uri: ?String, lsp_host: ?String)
                     \\globalThis.deshader={s}
                 ++ "", .{ decompressed_data, json });
                 _ = try provider.addContentNoAlloc(f_address, mime_type, editor_config);
-            } else if (builtin.mode != .Debug) {
+            } else if (builtin.optimize != .debug) {
                 const context = try provider.addContentNoAlloc(f_address, mime_type, compressed_or_content);
                 context.additional_handler = &Handler.addDeflateHeaders;
             }
-        } else if (builtin.mode != .Debug) {
+        } else if (builtin.optimize != .debug) {
             const context = try provider.addContentNoAlloc(f_address, mime_type, compressed_or_content);
             context.additional_handler = &Handler.addDeflateHeaders;
         }
     }
 
-    const comm: [*:0]u8 = (try allocator.dupeZ(u8, commands_uri orelse "")).ptr;
+    const comm: [*:0]u8 = (try allocator.dupeSentinel(u8, commands_uri orelse "", 0)).ptr;
     try provider.router.tryGet("/product.json", productJsonHandler, .{ .data = comm });
 
     inline for (
@@ -240,7 +238,7 @@ pub fn createEditorProvider(port: u16, commands_uri: ?String, lsp_host: ?String)
     }
 
     provide_thread = try std.Thread.spawn(.{}, Provider.run, .{provider});
-    provide_thread.?.setName("GUIServer") catch {};
+    provide_thread.?.setName(common.io, "GUIServer") catch {};
     return provider;
 }
 
@@ -251,7 +249,10 @@ pub var global_provider: ?*Provider = null;
 var base_url: ZString = undefined;
 pub fn serverStart(port: u16, commands_url: ?String, lsp_host: ?String) !void {
     if (global_provider != null) {
-        log.err("GUI server already running on port {?d}", .{global_provider.?.server.config.port});
+        log.err("GUI server already running on port {?d}", .{switch (global_provider.?.server.config.address) {
+            .ip => |ip| ip.getPort(),
+            .unix => null,
+        }});
         return error.AlreadyRunning;
     }
     global_provider = try createEditorProvider(port, commands_url, lsp_host);
@@ -284,8 +285,8 @@ pub fn serverJoin() EditorProviderError!void {
 
 // GUI Window runs in a separate process on unices, or in a thread on Windows
 pub var gui_process: if (builtin.os.tag == .windows) ?std.Thread else ?std.process.Child = null;
-var gui_mutex = std.Thread.Mutex{};
-var gui_shutdown = std.Thread.Condition{};
+var gui_mutex: std.Io.Mutex = .init;
+var gui_shutdown: std.Io.Condition = .init;
 var state = extended_wv.State{
     // SAFETY: assigned by the GUI process
     .view = undefined,
@@ -315,32 +316,33 @@ pub fn editorShow(port: u16, commands_host: ?String, lsp_host: ?String) !void {
     if (builtin.os.tag == .windows) {
         // On Windows, the GUI runs in a separate thread
         gui_process = try std.Thread.spawn(.{ .allocator = common.allocator }, guiProcess, .{ base_url, "Deshader Editor" });
-        gui_process.?.setName("GUI") catch {};
+        gui_process.?.setName(common.io, "GUI") catch {};
         gui_process.?.detach();
     } else {
         // On Unix, the GUI runs in a separate process
         const exe_or_dll_path = try common.selfExePath();
         // Duplicate the current process and set env vars to indicate that the child should act as the Editor Window
         // the "editor" parameter is really ignored but it is here for reference to be found easily in process list
-        gui_process = std.process.Child.init(&.{ exe_or_dll_path, "editor" }, common.allocator);
-
         common.env.set(DESHADER_GUI_URL, base_url);
 
-        gui_process.?.env_map = common.env.getMap();
-        gui_process.?.stdout_behavior = .Inherit;
-        gui_process.?.stderr_behavior = .Inherit;
-        gui_process.?.stdin_behavior = .Close;
-        try gui_process.?.spawn();
+        gui_process = try std.process.spawn(common.io, .{
+            .argv = &.{ exe_or_dll_path, "editor" },
+            .environ_map = common.env.getMap(),
+            .stdin = .close,
+            .stdout = .inherit,
+            .stderr = .inherit,
+            .expand_arg0 = .no_expand,
+        });
         common.env.remove(DESHADER_GUI_URL);
 
         // Watch the child process and inform about its end
         const watcher = try std.Thread.spawn(.{ .allocator = common.allocator }, struct {
             fn watch() !void {
                 if (builtin.os.tag == .windows) {
-                    _ = try gui_process.?.wait();
+                    _ = try gui_process.?.wait(common.io);
                 } else {
-                    if (common.process.wailNoFailReport(&gui_process.?)) |term| {
-                        if (term == .Exited and term.Exited == 0) {
+                    if (common.process.wailNoFailReport(common.io, &gui_process.?)) |term| {
+                        if (term == .exited and term.exited == 0) {
                             if (global_provider) |gp| {
                                 gp.arena.deinit();
                             }
@@ -350,7 +352,7 @@ pub fn editorShow(port: u16, commands_host: ?String, lsp_host: ?String) !void {
                 gui_process = null;
             }
         }.watch, .{});
-        watcher.setName("EditorWatch") catch {};
+        watcher.setName(common.io, "EditorWatch") catch {};
         watcher.detach();
     }
 }
@@ -360,7 +362,7 @@ pub fn editorTerminate() !void {
         if (builtin.os.tag == .windows) {
             state.view.terminate();
         } else {
-            try std.posix.kill(p.id, std.posix.SIG.TERM);
+            try std.posix.kill(p.id.?, std.posix.SIG.TERM);
         }
         log.debug("Editor terminated", .{});
     } else {
@@ -372,11 +374,11 @@ pub fn editorTerminate() !void {
 pub fn editorWait() !void {
     if (gui_process) |*p| {
         if (builtin.os.tag == .windows) {
-            gui_mutex.lock();
-            gui_shutdown.wait(&gui_mutex);
-            gui_mutex.unlock();
+            gui_mutex.lockUncancelable(common.io);
+            gui_shutdown.wait(common.io, &gui_mutex) catch |err| switch (err) { error.Canceled => unreachable };
+            gui_mutex.unlock(common.io);
         } else {
-            _ = common.process.wailNoFailReport(p);
+            _ = common.process.wailNoFailReport(common.io, p);
         }
     } else {
         log.err("Editor not running", .{});
@@ -406,11 +408,11 @@ pub fn guiProcess(url: String, title: ZString) !void {
     } else null;
 
     state = .{
-        .view = try positron.View.create((@import("builtin").mode == .Debug), window),
+        .view = try positron.View.create((@import("builtin").optimize == .debug), window),
     };
     defer state.view.destroy();
 
-    const titleZ = try common.allocator.dupeZ(u8, title);
+    const titleZ = try common.allocator.dupeSentinel(u8, title, 0);
     defer common.allocator.free(titleZ);
     state.view.setTitle(titleZ);
     state.view.setSize(800, 600, .none);
@@ -420,7 +422,7 @@ pub fn guiProcess(url: String, title: ZString) !void {
     if (builtin.os.tag != .linux) {
         const icon = try std.fs.path.joinZ(common.allocator, &.{ std.fs.path.dirname(exe) orelse ".", deshader ++ ".ico" });
         defer common.allocator.free(icon);
-        if (std.fs.cwd().access(icon, .{})) {
+        if (std.Io.Dir.cwd().access(common.io, icon, .{})) {
             state.view.setIcon(icon);
         } else |_| {}
     }
@@ -428,23 +430,23 @@ pub fn guiProcess(url: String, title: ZString) !void {
     state.injectFunctions();
 
     // Inform the deshader-editor VSCode extension that it is running inside embdedded editor
-    const urlZ = try common.allocator.dupeZ(u8, url);
+    const urlZ = try common.allocator.dupeSentinel(u8, url, 0);
     defer common.allocator.free(urlZ);
     state.view.navigate(urlZ);
     state.view.run();
-    gui_mutex.lock();
-    gui_shutdown.signal();
+    gui_mutex.lockUncancelable(common.io);
+    gui_shutdown.signal(common.io);
     if (builtin.os.tag == .windows) {
         gui_process = null;
     }
-    gui_mutex.unlock();
+    gui_mutex.unlock(common.io);
 }
 
 fn resolveSelfDllTarget(allocator: std.mem.Allocator) !String {
     const self = try common.selfDllPathAlloc(allocator, "");
     if (builtin.os.tag == .windows) { // On windows, deshader may be symlinked
         defer common.allocator.free(self);
-        const f = try std.fs.cwd().openFile(self, .{});
+        const f = try std.Io.Dir.cwd().openFile(common.io, self, .{});
         defer f.close();
         return common.readLinkAbsolute(common.allocator, self) catch try common.allocator.dupe(u8, self);
     }
@@ -458,15 +460,15 @@ fn resolveSelfDllTarget(allocator: std.mem.Allocator) !String {
 
 fn browseDirectory(_: *Provider.WrappedHandler, _: *httpz.Request, res: *httpz.Response) !void {
     if (extended_wv.browseDirectory(&state, "")) |result| {
-        defer std.heap.raw_c_allocator.free(result);
-        res.body = try std.json.stringifyAlloc(res.arena, result, .{});
+        defer std.heap.c_allocator.free(result);
+        res.body = try std.json.Stringify.valueAlloc(res.arena, result, .{});
     }
 }
 
 fn browseFile(_: *Provider.WrappedHandler, _: *httpz.Request, res: *httpz.Response) !void {
     if (extended_wv.browseFile(&state, "")) |result| {
-        defer std.heap.raw_c_allocator.free(result);
-        res.body = try std.json.stringifyAlloc(res.arena, result, .{});
+        defer std.heap.c_allocator.free(result);
+        res.body = try std.json.Stringify.valueAlloc(res.arena, result, .{});
     }
 }
 
@@ -496,13 +498,14 @@ fn run(handler: *Provider.WrappedHandler, req: *httpz.Request, res: *httpz.Respo
 
         state.run(argv.value, a.get("directory") orelse "", sanitized_env) catch |er| return reject(res, er);
         var w = res.writer();
-        try w.print("{}", .{state.target.id});
+        try w.print("{?}", .{state.target.id});
         // Because the subprocess inherited the socket, we need to close it here
         if (handler.provider().server._listener) |socket| {
-            std.posix.shutdown(socket, .both) catch |err| {
-                log.err("Failed to shutdown socket: {}", .{err});
-                return reject(res, err);
-            };
+            if (std.c.shutdown(socket, std.posix.SHUT.RDWR) != 0) {
+                const errno_val = std.posix.errno(-1);
+                log.err("Failed to shutdown socket: {}", .{errno_val});
+                return reject(res, @tagName(errno_val));
+            }
         }
     }
 }

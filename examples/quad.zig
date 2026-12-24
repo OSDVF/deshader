@@ -1,7 +1,7 @@
 const std = @import("std");
 const glfw = @import("zig_glfw");
 const gl = @import("gl");
-const c = @cImport(@cInclude("GLFW/glfw3.h"));
+const c = @import("c_glfw");
 const engine = @import("engine.zig");
 
 const vertex_source = @embedFile("vertex.vert");
@@ -35,6 +35,7 @@ fn createWindow() ?glfw.Window {
 
 pub fn main(init: std.process.Init) !void {
     const io = init.io;
+    const powerSave = if (init.environ_map.get("POWER_SAVE")) |value| std.fmt.parseInt(usize, value, 0) catch 0 else 0;
     engine.log.info("Showing a window with GLFW and OpenGL", .{});
     engine.log.info("Showing a window with GLFW and OpenGL", .{});
     // Initialize GLFW
@@ -46,10 +47,7 @@ pub fn main(init: std.process.Init) !void {
     defer glfw.terminate();
 
     // Create our window
-    const window = createWindow() orelse soft: {
-        c.glfwWindowHint(c.GLFW_CONTEXT_RENDERER, c.GLFW_SOFTWARE_RENDERER);
-        break :soft createWindow();
-    } orelse {
+    const window = createWindow() orelse {
         engine.log.err("failed to create GLFW window: {?s}", .{glfw.getErrorString()});
         std.process.exit(1);
     };
@@ -119,7 +117,7 @@ pub fn main(init: std.process.Init) !void {
 
         window.swapBuffers();
         if (powerSave > 0) {
-            std.time.sleep(powerSave * 1000000); //to miliseconds
+            std.Io.Clock.Duration.sleep(.{ .raw = .fromMilliseconds(@intCast(powerSave)), .clock = .awake }, io) catch {}; //to miliseconds
         }
     }
 }

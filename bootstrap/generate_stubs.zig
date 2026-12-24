@@ -14,49 +14,54 @@
 // along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 const std = @import("std");
+const options = @import("options");
 
-pub fn main(init: std.process.Init) !void {
-    const allocator = std.heap.page_allocator;
-    var stdout_buf: [1024]u8 = undefined;
-    var stdout_writer = std.Io.File.stdout().writer(init.io, &stdout_buf);
-    const stdout: *std.Io.Writer = &stdout_writer.interface;
-    try generateStubs(allocator, stdout, false);
+/// Adds a build step which generates the stubs. Returns the run step; call
+/// `captureStdOut` on it to obtain the generated file.
+pub fn addGenerateStubs(b: *std.Build, short_names: bool) !*std.Build.Step.Run {
+    const root_dir = b.root.root_dir.handle;
+    const opts = b.addOptions();
+    inline for (.{
+        .{ "main_source", "src/main.zig" },
+        .{ "types_source", "src/declarations/types.zig" },
+        .{ "instrumentation_source", "src/declarations/instrumentation.zig" },
+        .{ "shaders_source", "src/declarations/shaders.zig" },
+    }) |entry| {
+        b.dependOnFileContents(b.path(entry[1]));
+        opts.addOption([:0]const u8, entry[0], try root_dir.readFileAllocOptions(b.graph.io, entry[1], b.allocator, .unlimited, .of(u8), 0));
+    }
+
+    const exe = b.addExecutable(.{
+        .name = if (short_names) "deshader-generate-stubs" else "deshader-generate-stubs-long",
+        .root_module = b.createModule(.{
+            .root_source_file = b.path("bootstrap/generate_stubs.zig"),
+            .target = b.graph.host,
+            .optimize = .debug,
+        }),
+    });
+    exe.root_module.addOptions("options", opts);
+    const run = b.addRunArtifact(exe);
+    if (short_names) run.addArg("--short");
+    return run;
 }
 
-pub const GenerateStubsStep = struct {
-    step: std.Build.Step,
-    output: []const u8,
-    short_names: bool,
+pub fn main(init: std.process.Init) !void {
+    const allocator = init.gpa;
 
-    /// output path will be copied
-    pub fn init(b: *std.Build, output: []const u8, short_names: bool) GenerateStubsStep {
-        return @as(
-            GenerateStubsStep,
-            .{
-                .output = b.dupe(output),
-                .short_names = short_names,
-                .step = std.Build.Step.init(
-                    .{
-                        .name = "generate_stubs_impl",
-                        .makeFn = GenerateStubsStep.makeFn,
-                        .owner = b,
-                        .id = .custom,
-                    },
-                ),
-            },
-        );
+    var short_names = false;
+    var args = init.minimal.args.iterate();
+    _ = args.next(); // executable name
+    while (args.next()) |arg| {
+        if (std.mem.eql(u8, arg, "--short")) short_names = true;
     }
 
-    pub fn makeFn(step: *std.Build.Step, options: std.Build.Step.MakeOptions) anyerror!void {
-        const self: *@This() = @fieldParentPtr("step", step);
-        const node = options.progress_node.start("Generate Stubs", 1);
-        const file = try std.fs.createFileAbsolute(self.output, .{});
-        defer file.close();
-        try generateStubs(step.owner.allocator, file, self.short_names);
-        defer node.end();
-        defer self.step.owner.allocator.free(self.output);
-    }
-};
+    var stdout_buf: [4096]u8 = undefined;
+    var stdout_writer = std.Io.File.stdout().writer(init.io, &stdout_buf);
+    const stdout: *std.Io.Writer = &stdout_writer.interface;
+    try generateStubs(allocator, stdout, short_names);
+    try stdout.flush();
+}
+
 /// Generates stubs for all function declarations in the main.zig file and writes them to the output file.
 ///
 /// The function takes an allocator and an output file as arguments. It parses the main.zig file using the Zig AST parser,
@@ -74,34 +79,34 @@ pub fn generateStubs(allocator: std.mem.Allocator, output: *std.Io.Writer, short
     const stubs_start = "#STUBS START HERE";
     // Struct decalrations
     inline for (.{
-        @embedFile("../src/declarations/types.zig"),
-        @embedFile("../src/declarations/instrumentation.zig"),
-        @embedFile("../src/declarations/shaders.zig"),
+        options.types_source,
+        options.instrumentation_source,
+        options.shaders_source,
     }) |content| {
         if (std.mem.indexOf(u8, content, stubs_start)) |start| {
             try output.writeAll(content[start + 1 + stubs_start.len ..]);
         } else {
             try output.writeAll(content);
         }
-        output.flush();
+        try output.flush();
     }
 
     // Function declarations
-    var tree = try std.zig.Ast.parse(allocator, @embedFile("../src/main.zig"), .zig);
+    var tree = try std.zig.Ast.parse(allocator, options.main_source, .{});
     defer tree.deinit(allocator);
 
     for (tree.rootDecls()) |rootDecl| {
-        const declNode: std.zig.Ast.Node = tree.nodes.get(rootDecl);
-        switch (declNode.tag) {
+        switch (tree.nodeTag(rootDecl)) {
             .fn_decl => {
-                const protoStart = tree.tokens.get(tree.nodes.get(declNode.data.lhs).main_token).start;
-                var protoEnd = tree.tokens.get(tree.nodes.get(declNode.data.rhs).main_token).start - 1;
+                const proto_node, const body_node = tree.nodeData(rootDecl).node_and_node;
+                const protoStart = tree.tokens.get(tree.nodeMainToken(proto_node)).start;
+                var protoEnd = tree.tokens.get(tree.nodeMainToken(body_node)).start - 1;
                 while (tree.source[protoEnd - 1] == ' ') {
                     protoEnd -= 1;
                 }
                 if (short_names) {
                     var buffer: [1]std.zig.Ast.Node.Index = undefined;
-                    const f = tree.fullFnProto(&buffer, declNode.data.lhs);
+                    const f = tree.fullFnProto(&buffer, proto_node);
                     const l_paren = tree.tokens.get(f.?.lparen).start;
                     const func_name = tree.source[protoStart..l_paren];
 
@@ -126,5 +131,4 @@ pub fn generateStubs(allocator: std.mem.Allocator, output: *std.Io.Writer, short
             else => {},
         }
     }
-    try output.setEndPos(try output.getPos());
 }

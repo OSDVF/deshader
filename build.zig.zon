@@ -12,36 +12,40 @@
         ".build.zig.zon",
     },
     .dependencies = .{
+        .glfw = .{
+            .url = "https://github.com/AshishBhattarai/glfw/archive/79ee9605c6530cac82c6dab9aaf7941ae81a6615.tar.gz",
+            .hash = "glfw-0.0.0-lD0VFkitGQC-WaZChkd1mwPs4pYAxSvQi1apEUYAPpLd",
+        },
         .glslang = .{
-            .url = "git+https://github.com/OSDVF/glslang-zig.git#21c41edeb3b15e31621d5779000a2da7d2908ae0",
-            .hash = "glslang-1.0.1+1.4.309-eMn68BnKCQB45UFvxITlhTDqVgO816DYfg8tdK7zogeT",
+            .url = "git+https://codeberg.org/avokado/glslang_zig.git#f9fb4fc6a0e0fd66cb50aefcb3727d43b3f7a59f",
+            .hash = "glslang-1.0.1+1.4.309-eMn68LzICQCeHRCpng5sjMR-7AUMGCRxrcGL48xnRK0P",
         },
         .httpz = .{
-            .url = "git+https://github.com/karlseguin/http.zig.git#c22672f820280ccd17c77d3894e431c49b46061d",
-            .hash = "httpz-0.0.0-PNVzrMPnCAAWJqhMEZR8gDZeg1CQObCEMTEf8zDh-u-j",
+            .url = "git+https://github.com/karlseguin/http.zig.git#f9ee9988b066a57b8dc4721608792118ae9f9901",
+            .hash = "httpz-0.0.0-PNVzrMzmCQDHFmxiWh8u5GoGs7hdt9rvnE92QCQBZmNj",
         },
         .nativefiledialog_extended = .{
-            .url = "git+https://github.com/allyourcodebase/nativefiledialog-extended.git#dd47ba4b99b85c78f30a8faca0518ed913268c0a",
-            .hash = "nativefiledialog_extended-1.2.1-2-_pDry5gcAAA701XtymPdScWmrLQ5Zuw9yZYm_bxp7DkQ",
+            .url = "git+https://github.com/allyourcodebase/nativefiledialog-extended.git#5a51b66eca1301b5306e840ebb1df5d04ba1949a",
+            .hash = "nativefiledialog_extended-1.4.1-_pDry4QsAACUmBCmTjglB-6bGdRJVNhVssqFW2jVmFan",
         },
         .positron = .{
             .path = "libs/positron",
         },
-        .vulkan_zig = .{
-            .url = "git+https://github.com/tiawl/vulkan.zig.git?ref=zig-0.16.0#2d19e47e7457c18b304769d8fe125684f88b517c",
-            .hash = "vulkan_zig-1.0.0-p2wg3jiLRwHSQOWDBG20gp3sklVM7gz4LN4CNkRQZ68G",
-        },
         .websocket = .{
-            .url = "git+https://github.com/karlseguin/websocket.zig.git#b70e733bc0d0ba0a98ff5fe5ef64d3017c85f369",
-            .hash = "websocket-0.1.0-ZPISdUoQBQC7zw1uSwbOEYdxZiTxNN4nf9RlWBsN0_Nd",
+            .url = "git+https://github.com/karlseguin/websocket.zig.git#b37e0e5e8cb04006494fecc22726f40eb9c23120",
+            .hash = "websocket-0.1.0-ZPISdbVSBQDYN9C_xfClhw4gZVRCrJsa9eOGajQirE6j",
         },
         .zig_glfw = .{
-            .url = "git+https://github.com/OSDVF/zig-glfw.git#cb11aa5afcd4744f6b13aded67cb403c02792208",
-            .hash = "zig_glfw-0.2.0-lXSrhaUsBQD3-ewNat8vaED_G8UaMcBLqhERShEN1dUy",
+            .url = "git+https://github.com/OSDVF/zig-glfw.git#db0b3ad597f98dd9aca271137a48d906d2e90cf7",
+            .hash = "zig_glfw-0.2.0-lXSrhWQrBQCOBFWEfvsrmiizDmKNBcLpoZKM2AK68B9q",
         },
         .zigglgen = .{
-            .url = "git+https://github.com/castholm/zigglgen.git#fdf06cc7ea9951203f91a27a5548f943cd6c1d59",
-            .hash = "zigglgen-0.5.1-ziggljvILwAsVanrBL96ZTzHPQ1vIQCV_Gnt3mqufzjz",
+            .url = "git+https://github.com/castholm/zigglgen.git#41963ef61c7bf7099123332ece8e0633ab50ee6d",
+            .hash = "zigglgen-0.6.0-ziggli7MLwAs8tDn3K7yI_GLDra1zd1tNoUidz2e2IMd",
+        },
+        .translate_c = .{
+            .url = "git+https://codeberg.org/ziglang/translate-c?ref=zig-0.17.x#cfac21f3199b2b02ce3fd7db652aa456421fe4ab",
+            .hash = "translate_c-2.0.2-Q_BUWvBNBwDnyehSiuAJmdFcMYHYGA-Jc3KiYdrV2Dqx",
         },
     },
 }

@@ -32,8 +32,7 @@ var iTime: f32 = 0;
 pub fn main(init: std.process.Init) !void {
     const clock = std.Io.Clock.real;
     const start_time = clock.now(init.io);
-    const env = try std.process.getEnvMap(std.heap.page_allocator);
-    const powerSave = try std.fmt.parseInt(usize, env.get("POWER_SAVE") orelse "0", 0);
+    const powerSave = std.fmt.parseInt(usize, init.environ_map.get("POWER_SAVE") orelse "0", 0) catch 0;
     engine.log.info("Showing a SDF window with GLFW and OpenGL", .{});
     // Initialize GLFW
     glfw.setErrorCallback(engine.errorCallback);
@@ -85,13 +84,13 @@ pub fn main(init: std.process.Init) !void {
 
     // SAFETY: assigned right after by OpenGL
     var vertex_buffer: gl.uint = undefined;
-    gl.CreateBuffers(1, &vertex_buffer);
+    gl.CreateBuffers(1, (&vertex_buffer)[0..1]);
     defer gl.DeleteBuffers(1, (&vertex_buffer)[0..1]);
     gl.NamedBufferData(vertex_buffer, vertex_data.len * @sizeOf(f32), &vertex_data, gl.STATIC_DRAW);
 
     // SAFETY: assigned right after by OpenGL
     var vao: gl.uint = undefined;
-    gl.CreateVertexArrays(1, &vao);
+    gl.CreateVertexArrays(1, (&vao)[0..1]);
     defer gl.DeleteVertexArrays(1, (&vao)[0..1]);
     gl.BindVertexArray(vao);
     gl.EnableVertexAttribArray(0);
@@ -112,13 +111,13 @@ pub fn main(init: std.process.Init) !void {
         gl.UseProgram(program);
         gl.BindVertexArray(vao);
         gl.Uniform2f(iResolution, @floatFromInt(w), @floatFromInt(h));
-        iTime = @as(f32, @floatFromInt((clock.now(init.io).toMilliseconds() - start_time.toMilliseconds()) / 1_000_000)) / 1000.0;
+        iTime = @as(f32, @floatFromInt(@divTrunc(clock.now(init.io).toMilliseconds() - start_time.toMilliseconds(), 1_000_000))) / 1000.0;
         gl.Uniform1f(iTimeLoc, iTime);
         gl.DrawArrays(gl.TRIANGLE_STRIP, 0, 4);
 
         window.swapBuffers();
         if (powerSave > 0) {
-            try std.Io.sleep(init.io, powerSave * 1_000_000, .real); // in microseconds
+            try std.Io.sleep(init.io, .fromNanoseconds(@intCast(powerSave * 1_000_000)), .real); // in microseconds
         }
     }
 }

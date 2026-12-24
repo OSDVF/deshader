@@ -21,19 +21,12 @@ const log = std.log.scoped(.wGUI);
 
 const String = []const u8;
 const ZString = [:0]const u8;
-const C = @cImport({
-    @cInclude("nfd.h");
-    if (builtin.target.os.tag == .windows) {
-        @cInclude("processthreadsapi.h");
-    } else {
-        @cInclude("unistd.h");
-    }
-});
+const C = @import("c_launcher");
 
 pub const State = struct {
     view: *positron.View,
-    terminate: std.Thread.Condition = .{},
-    terminate_mutex: std.Thread.Mutex = .{},
+    terminate: std.Io.Condition = .init,
+    terminate_mutex: std.Io.Mutex = .init,
     run_seq: ZString = "",
     /// Is the subprocess target running
     running: bool = false,
@@ -45,20 +38,21 @@ pub const State = struct {
     }
 
     pub fn terminateTarget(self: *@This()) void {
-        self.terminate_mutex.lock();
-        defer self.terminate_mutex.unlock();
-        self.terminate.broadcast();
+        self.terminate_mutex.lockUncancelable(common.io);
+        defer self.terminate_mutex.unlock(common.io);
+        self.terminate.broadcast(common.io);
 
         if (self.running) { // If the target is still running (termination was requested), kill it
-            if (builtin.os.tag == .windows) {
-                _ = self.target.kill() catch {};
+            if (builtin.target.os.tag == .windows) {
+                self.target.kill(common.io);
             } else {
-                std.posix.kill(-self.target.id, std.posix.SIG.TERM) catch |err| {
+                const id = self.target.id orelse return;
+                std.posix.kill(-id, std.posix.SIG.TERM) catch |err| {
                     log.err("Failed to terminate target: {}", .{err});
                     return;
                 }; // Kill the entire process group
-                std.time.sleep(std.time.ns_per_ms * 200); // Wait for the target to exit
-                std.posix.kill(-self.target.id, std.posix.SIG.KILL) catch {};
+                std.Io.Clock.Duration.sleep(.{ .raw = .fromMilliseconds(200), .clock = .awake }, common.io) catch {}; // Wait for the target to exit
+                std.posix.kill(-id, std.posix.SIG.KILL) catch {};
             }
         }
     }
@@ -87,7 +81,7 @@ pub const State = struct {
 
     /// The returned subprocess wil be in State.target
     pub fn run(s: *State, argv: []String, directory: String, env: ?std.json.ArrayHashMap(String)) !void {
-        var list = std.ArrayListUnmanaged(String){};
+        var list = std.ArrayListUnmanaged(String).empty;
         defer list.deinit(common.allocator);
 
         // Append launcher exe as the first argument
@@ -107,25 +101,26 @@ pub const State = struct {
         }
         const env_map = common.env.getMap();
 
-        s.target = std.process.Child.init(list.items, common.allocator);
-        s.target.env_map = env_map;
-        if (directory.len > 0)
-            s.target.cwd = directory;
-        s.target.stderr_behavior = .Inherit;
-        s.target.stdout_behavior = .Inherit;
-        s.target.stdin_behavior = .Inherit;
-        try s.target.spawn();
+        s.target = try std.process.spawn(common.io, .{
+            .argv = list.items,
+            .environ_map = env_map,
+            .stdin = .inherit,
+            .stdout = .inherit,
+            .stderr = .inherit,
+            .cwd = if (directory.len > 0) .{ .path = directory } else .inherit,
+            .expand_arg0 = .no_expand,
+        });
         s.running = true;
 
-        if (builtin.os.tag != .windows) {
-            _ = C.setpgid(s.target.id, 0); // Put the target in its own process group
+        if (builtin.target.os.tag != .windows) {
+            _ = C.setpgid(s.target.id.?, 0); // Put the target in its own process group
         }
-        log.info("Launched PID {d}, path {s}", .{ if (builtin.os.tag == .windows) C.GetProcessId(s.target.id) else s.target.id, list.items[1] });
+        log.info("Launched PID {d}, path {s}", .{ if (builtin.target.os.tag == .windows) C.GetProcessId(s.target.id.?) else s.target.id.?, list.items[1] });
         // TODO redirect stdout to a websocket
 
         var run_thread = try std.Thread.spawn(.{}, struct {
             fn r(st: *State) !void {
-                _ = common.process.wailNoFailReport(&st.target);
+                _ = common.process.wailNoFailReport(common.io, &st.target);
 
                 if (st.run_seq.len > 0) {
                     st.view.@"return"(st.run_seq, .{
@@ -134,9 +129,9 @@ pub const State = struct {
                     st.run_seq = "";
                 }
                 st.running = false;
-                st.terminate_mutex.lock();
-                defer st.terminate_mutex.unlock();
-                st.terminate.broadcast();
+                st.terminate_mutex.lockUncancelable(common.io);
+                defer st.terminate_mutex.unlock(common.io);
+                st.terminate.broadcast(common.io);
             }
         }.r, .{s});
         defer run_thread.detach();

@@ -23,6 +23,10 @@
 //! This can lead to orphans, cycles or many other difficulties but this is not a real filesystem so we ignore the downsides for now.
 
 const std = @import("std");
+
+fn milliTimestamp() i64 {
+    return std.Io.Clock.real.now(common.io).toMilliseconds();
+}
 const decls = @import("../declarations/shaders.zig");
 
 const common = @import("common");
@@ -79,7 +83,7 @@ pub fn Storage(comptime Stored: type, comptime Nested: type, comptime Container:
                     .parent = null,
                     .stat = Stat.now(),
                 },
-                .pool = if (Stored == void) {} else std.heap.MemoryPool(StoredOrContainer).init(alloc),
+                .pool = if (Stored == void) {} else std.heap.MemoryPool(StoredOrContainer).empty,
             };
         }
 
@@ -100,7 +104,7 @@ pub fn Storage(comptime Stored: type, comptime Nested: type, comptime Container:
                 }
                 const maybe_ptr = try self.all.getOrPut(self.allocator, ref);
                 if (!maybe_ptr.found_existing) {
-                    const new = try self.pool.create();
+                    const new = try self.pool.create(self.allocator);
                     new.* = Container{
                         .allocator = self.allocator,
                     };
@@ -237,7 +241,7 @@ pub fn Storage(comptime Stored: type, comptime Nested: type, comptime Container:
                 self.all.deinit(self.allocator);
             }
             if (Stored != void)
-                self.pool.deinit();
+                self.pool.deinit(self.allocator);
         }
 
         /// Lists existing tags and directories
@@ -251,20 +255,21 @@ pub fn Storage(comptime Stored: type, comptime Nested: type, comptime Container:
             meta: bool,
             nested_postfix: ?String,
         ) !std.ArrayListUnmanaged(CString) {
-            log.debug("Listing path {?s} recursive:{?}", .{ path, recursive });
+            log.debug("Listing path {s} recursive:{}", .{ path, recursive });
 
             // print tagged
             var buffer: [std.fs.max_path_bytes]u8 = undefined;
             var fix_allocator = std.heap.FixedBufferAllocator.init(&buffer);
             // growing and shrinking path prefix for current directory
-            var current_path = std.ArrayList(u8).init(fix_allocator.allocator());
-            defer current_path.deinit();
+            const fix_gpa = fix_allocator.allocator();
+            var current_path: std.ArrayList(u8) = .empty;
+            defer current_path.deinit(fix_gpa);
 
             const DirStackItem = struct {
                 content: DirOrStored.Content,
                 prev_len: usize, // parent directory path length
             };
-            var stack = std.ArrayListUnmanaged(DirStackItem){};
+            var stack = std.ArrayListUnmanaged(DirStackItem).empty;
             defer stack.deinit(allocator);
 
             // when no overwrite and create flags are set, we can safely assume that `self` won't be modified
@@ -272,7 +277,7 @@ pub fn Storage(comptime Stored: type, comptime Nested: type, comptime Container:
             //DFS print of directory tree
             try stack.append(allocator, .{ .content = root.content, .prev_len = 0 });
 
-            var result = std.ArrayListUnmanaged(CString){};
+            var result = std.ArrayListUnmanaged(CString).empty;
             errdefer result.deinit(allocator);
             while (stack.pop()) |current| {
                 if (Nested != void and current.content == .Nested) {
@@ -290,9 +295,9 @@ pub fn Storage(comptime Stored: type, comptime Nested: type, comptime Container:
                     }
 
                     if (stack.items.len > 1) {
-                        try current_path.appendSlice(dir.name); // add current directory, but not the requested root
+                        try current_path.appendSlice(fix_gpa, dir.name); // add current directory, but not the requested root
                     }
-                    try current_path.append('/');
+                    try current_path.append(fix_gpa, '/');
 
                     var files = dir.files.iterator();
                     while (files.next()) |file| {
@@ -324,7 +329,7 @@ pub fn Storage(comptime Stored: type, comptime Nested: type, comptime Container:
                             try stack.append(allocator, .{ .content = .{ .Dir = subdir.value_ptr }, .prev_len = current_path.items.len });
                         } else {
                             // just print the directory
-                            try result.append(allocator, try std.fmt.allocPrintZ(allocator, "{s}{s}/", .{ current_path.items, subdir.key_ptr.* }));
+                            try result.append(allocator, try std.fmt.allocPrintSentinel(allocator, "{s}{s}/", .{ current_path.items, subdir.key_ptr.* }, 0));
                         }
                     }
 
@@ -336,8 +341,8 @@ pub fn Storage(comptime Stored: type, comptime Nested: type, comptime Container:
                     if (Nested == void) {
                         return Error.DirectoryNotFound;
                     }
-                    try current_path.appendSlice(tag.name);
-                    try current_path.append('/');
+                    try current_path.appendSlice(fix_gpa, tag.name);
+                    try current_path.append(fix_gpa, '/');
                     const has_untagged = try tag.target.listNested(
                         allocator,
                         current_path.items,
@@ -380,7 +385,7 @@ pub fn Storage(comptime Stored: type, comptime Nested: type, comptime Container:
                     );
                     if (path.len == 0 or std.mem.eql(u8, path, "/")) {
                         // add the virtual /untagged/ directory
-                        try result.append(allocator, try common.allocator.dupeZ(u8, storage.untagged_path ++ "/"));
+                        try result.append(allocator, try common.allocator.dupeSentinel(u8, storage.untagged_path ++ "/", 0));
                     }
                     return try result.toOwnedSlice(allocator);
                 },
@@ -410,12 +415,12 @@ pub fn Storage(comptime Stored: type, comptime Nested: type, comptime Container:
         ) !void {
             const locator = storage.Locator(Stored).PartRef{ .ref = getRef(item), .part = index };
             try result.append(allocator, try if (Nested == void) // Directories have trailing slash
-                std.fmt.allocPrintZ(allocator, "{}{s}", .{ locator, item.toExtension() })
+                std.fmt.allocPrintSentinel(allocator, "{}{s}", .{ locator, item.toExtension() }, 0)
             else
-                std.fmt.allocPrintZ(allocator, "{}/", .{locator}));
+                std.fmt.allocPrintSentinel(allocator, "{}/", .{locator}, 0));
             if (meta and Nested == void) {
-                inline for (std.meta.fields(MetaFile)) |m| {
-                    try result.append(allocator, try std.fmt.allocPrintZ(allocator, "{}{s}." ++ m.name, .{ locator, item.toExtension() }));
+                inline for (@typeInfo(MetaFile).@"enum".field_names) |m| {
+                    try result.append(allocator, try std.fmt.allocPrintSentinel(allocator, "{}{s}." ++ m, .{ locator, item.toExtension() }, 0));
                 }
             }
         }
@@ -611,7 +616,7 @@ pub fn Storage(comptime Stored: type, comptime Nested: type, comptime Container:
             }
             const maybe_ptr = try self.all.getOrPut(self.allocator, ref);
             if (!maybe_ptr.found_existing) {
-                const new = try self.pool.create();
+                const new = try self.pool.create(self.allocator);
                 if (IsParted) {
                     new.* = Container{
                         .allocator = self.allocator,
@@ -1020,12 +1025,12 @@ fn StatMixin(comptime StatT: type) type {
     return struct {
         pub fn touch(mixin: *@This()) void {
             const self: *StatT = @alignCast(@fieldParentPtr("stat", mixin));
-            self.accessed = std.time.milliTimestamp();
+            self.accessed = milliTimestamp();
         }
 
         pub fn dirty(mixin: *@This()) void {
             const self: *StatT = @alignCast(@fieldParentPtr("stat", mixin));
-            const time = std.time.milliTimestamp();
+            const time = milliTimestamp();
             if (self.created == 0) {
                 self.created = time;
             }
@@ -1043,7 +1048,7 @@ pub const Stat = struct {
     stat: StatMixin(@This()) = .{},
 
     pub fn now() @This() {
-        const time = std.time.milliTimestamp();
+        const time = milliTimestamp();
         return @This(){ .accessed = time, .created = time, .modified = time };
     }
     pub fn toPayload(self: @This(), @"type": FileType, size: usize) !StatPayload {
@@ -1097,10 +1102,10 @@ pub const StatPayload = struct {
 
     pub fn fromPhysical(physical: anytype, file_type: FileType) @This() {
         return StatPayload{
-            .accessed = @intCast(@divTrunc(physical.atime, 1000)),
-            .modified = @intCast(@divTrunc(physical.mtime, 1000)),
-            .created = @intCast(@divTrunc(physical.ctime, 1000)),
-            .permissions = if ((physical.mode & 0o222) == 0) Permissions.ReadOnly else Permissions.ReadWrite,
+            .accessed = if (physical.atime) |t| t.toMicroseconds() else 0,
+            .modified = physical.mtime.toMicroseconds(),
+            .created = physical.ctime.toMicroseconds(),
+            .permissions = if (physical.permissions.readOnly()) Permissions.ReadOnly else Permissions.ReadWrite,
             .type = @intFromEnum(file_type),
             .size = @intCast(physical.size),
         };
@@ -1158,30 +1163,31 @@ pub fn Dir(comptime Taggable: type) type {
             recursive: bool,
         ) !void {
             if (Taggable != void)
-                self.stat.accessed = std.time.milliTimestamp();
+                self.stat.accessed = milliTimestamp();
 
-            var already = std.StringHashMapUnmanaged(void){};
+            const io = common.io;
+            var already = std.StringHashMapUnmanaged(void).empty;
             defer already.deinit(allocator);
 
             if (self.physical) |path| {
-                var physical_dir = try std.fs.openDirAbsolute(path, .{});
-                defer physical_dir.close();
-                const dir = try physical_dir.openDir(subpath, .{});
-                var stack = try std.ArrayListUnmanaged(std.fs.Dir).initCapacity(allocator, 2);
+                var physical_dir = try std.Io.Dir.openDirAbsolute(io, path, .{});
+                defer physical_dir.close(io);
+                const dir = try physical_dir.openDir(io, subpath, .{});
+                var stack = try std.ArrayListUnmanaged(std.Io.Dir).initCapacity(allocator, 2);
                 defer stack.deinit(allocator);
-                var current_path = std.ArrayListUnmanaged(u8){};
+                var current_path = std.ArrayListUnmanaged(u8).empty;
                 defer current_path.deinit(allocator);
 
                 stack.appendAssumeCapacity(dir);
                 while (stack.pop()) |current| {
-                    defer @constCast(&current).close();
+                    defer @constCast(&current).close(io);
                     var current_it = current.iterate();
-                    while (try current_it.next()) |dir_entry| {
+                    while (try current_it.next(io)) |dir_entry| {
                         const item_path: ?ZString = blk: {
                             switch (dir_entry.kind) {
                                 .directory => {
                                     if (recursive)
-                                        try stack.append(allocator, try current.openDir(dir_entry.name, .{}));
+                                        try stack.append(allocator, try current.openDir(io, dir_entry.name, .{}));
                                     break :blk try std.mem.concatWithSentinel(allocator, u8, &.{ current_path.items, "/", dir_entry.name, "/" }, 0);
                                 },
                                 .file, .sym_link, .named_pipe, .character_device, .block_device, .unknown => {
@@ -1247,7 +1253,7 @@ pub fn Tag(comptime Taggable: type) type {
         /// This is used to remove all references to a file when it is removed.
         ///
         /// Owned by the tag.
-        backlinks: std.ArrayListUnmanaged(*Tag(Taggable)) = .{},
+        backlinks: std.ArrayListUnmanaged(*Tag(Taggable)) = .empty,
 
         /// Fired when an action is performed on the tag
         pub const Event = struct {
@@ -1265,9 +1271,9 @@ pub fn Tag(comptime Taggable: type) type {
 
         pub fn fullPathAlloc(self: *@This(), allocator: std.mem.Allocator, comptime sentinel: bool) !if (sentinel) [:0]const u8 else String {
             if (Taggable != void)
-                self.target.*.stat.accessed = std.time.milliTimestamp();
-            var path_stack = std.ArrayListUnmanaged(u8){};
-            var dir_stack = std.ArrayListUnmanaged(String){};
+                self.target.*.stat.accessed = milliTimestamp();
+            var path_stack = std.ArrayListUnmanaged(u8).empty;
+            var dir_stack = std.ArrayListUnmanaged(String).empty;
             defer dir_stack.deinit(allocator);
             var root: ?*Dir(Taggable) = self.parent;
             while (root != null) {
@@ -1287,7 +1293,7 @@ pub fn Tag(comptime Taggable: type) type {
 
         pub fn format(self: @This(), comptime _: []const u8, _: std.fmt.FormatOptions, writer: anytype) !void {
             if (Taggable != void)
-                self.target.*.stat.accessed = std.time.milliTimestamp();
+                self.target.*.stat.accessed = milliTimestamp();
 
             try writer.print("{}/", .{self.parent});
             try writer.writeAll(self.name);
@@ -1411,8 +1417,8 @@ pub fn Locator(comptime T: type) type {
 
             pub fn toTagged(self: @This(), name: String) !@This() {
                 return switch (self) {
-                    .tagged => |_| Error.AlreadyTagged,
-                    .untagged => |_| {
+                    .tagged => Error.AlreadyTagged,
+                    .untagged => {
                         return @This(){
                             .tagged = name,
                         };

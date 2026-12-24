@@ -74,10 +74,9 @@ pub const Parsed = struct {
         errdefer arena.deinit();
         const arena_allocator = arena.allocator();
 
-        var diagnostics = std.ArrayList(analyzer.parse.Diagnostic).init(arena_allocator);
+        var diagnostics: std.ArrayList(analyzer.parse.Diagnostic) = .empty;
 
-        var ignored = std.ArrayList(analyzer.parse.Token).init(arena_allocator);
-        defer ignored.deinit();
+        var ignored: std.ArrayList(analyzer.parse.Token) = .empty;
 
         var calls = std.StringHashMapUnmanaged(std.AutoArrayHashMapUnmanaged(NodeId, void)).empty;
         errdefer {
@@ -94,8 +93,8 @@ pub const Parsed = struct {
             .calls = &calls,
         });
 
-        var extensions = std.ArrayList([]const u8).init(arena_allocator);
-        errdefer extensions.deinit();
+        var extensions: std.ArrayList([]const u8) = .empty;
+        errdefer extensions.deinit(arena_allocator);
 
         var version: u16 = 0;
         var es = false;
@@ -106,7 +105,7 @@ pub const Parsed = struct {
             switch (analyzer.parse.parsePreprocessorDirective(line) orelse continue) {
                 .extension => |extension| {
                     const name = extension.name;
-                    try extensions.append(line[name.start..name.end]);
+                    try extensions.append(arena_allocator, line[name.start..name.end]);
 
                     if (token.end > last_directive) {
                         last_directive = token.end;
@@ -217,7 +216,7 @@ pub const StageChannels = struct {
     diagnostics: std.ArrayListUnmanaged(struct {
         d: analyzer.parse.Diagnostic,
         free: bool = false,
-    }) = .{},
+    }) = .empty,
 
     pub fn deinit(self: *@This(), allocator: std.mem.Allocator) void {
         for (self.out.values()) |v| {
@@ -283,33 +282,27 @@ pub const Config = struct {
 
         pub const Format = enum { md, json };
 
-        pub fn format(
-            self: @This(),
-            comptime fmt: []const u8,
-            options: std.fmt.FormatOptions,
-            writer: anytype,
-        ) !void {
-            switch (comptime std.meta.stringToEnum(Format, fmt) orelse @compileError("unknown format: '" ++ fmt ++ "'")) {
-                .md => {
-                    // Markdown table
-                    try writer.writeAll(
-                        \\ ## Support table for this context
-                        \\| Feature | Supported |
-                        \\| ------- | --------- |
-                    );
-                    inline for (@typeInfo(@This()).@"struct".fields) |field| {
-                        const supported = @field(self, field.name);
-                        try writer.print(
-                            \\|{s: ^9}| {s: ^11} |
-                            \\
-                        , .{
-                            field.name,
-                            if (supported) "Yes" else "No",
-                        });
-                    }
-                },
-                .json => try std.json.fmt(self, .{ .whitespace = .indent_tab }).format(fmt, options, writer),
+        pub fn formatMd(self: @This(), writer: *std.Io.Writer) std.Io.Writer.Error!void {
+            // Markdown table
+            try writer.writeAll(
+                \\ ## Support table for this context
+                \\| Feature | Supported |
+                \\| ------- | --------- |
+            );
+            inline for (@typeInfo(@This()).@"struct".field_names) |field_name| {
+                const supported = @field(self, field_name);
+                try writer.print(
+                    \\|{s: ^9}| {s: ^11} |
+                    \\
+                , .{
+                    field_name,
+                    if (supported) "Yes" else "No",
+                });
             }
+        }
+
+        pub fn formatJson(self: @This(), writer: *std.Io.Writer) std.Io.Writer.Error!void {
+            std.json.Stringify.value(self, .{ .whitespace = .indent_tab }, writer) catch return error.WriteFailed;
         }
     };
 
@@ -391,7 +384,7 @@ pub const templates = struct {
     pub const wg_size = Processor.templates.prefix ++ "workgroup_size";
 };
 
-const echo_diagnostics = builtin.mode == .Debug;
+const echo_diagnostics = builtin.optimize == .debug;
 
 pub fn deinit(self: *@This()) void {
     self.config.allocator.free(self.threads);
@@ -426,7 +419,7 @@ pub fn findIndirectParent(tree: analyzer.parse.Tree, node: Processor.NodeId, nee
 pub fn setup(self: *@This()) !void {
     // TODO explicit uniform locations
     self.arena = std.heap.ArenaAllocator.init(self.config.allocator);
-    self.rand = std.Random.DefaultPrng.init(@intCast(std.time.timestamp()));
+    self.rand = std.Random.DefaultPrng.init(@intCast(std.Io.Clock.real.now(common.io).toSeconds()));
     self.inserts.init(self.config.allocator);
 
     self.parsed = try Parsed.parseSource(self.config.allocator, self.config.source);
@@ -893,7 +886,7 @@ pub fn print(self: *@This(), comptime fmt: String, args: anytype) !String {
 
 /// Shorthand for `std.fmt.allocPrintZ` with `Processor`'s arena allocator (so it doesn't want to be freed individually)
 pub fn printZ(self: *@This(), comptime fmt: String, args: anytype) !ZString {
-    return std.fmt.allocPrintZ(self.arena.allocator(), fmt, args);
+    return std.fmt.allocPrintSentinel(self.arena.allocator(), fmt, args, 0);
 }
 
 /// Stores the information about
@@ -981,7 +974,7 @@ fn extract(
     self: *const Processor,
     extractor: anytype,
     comptime field: @TypeOf(extractor).FieldEnum,
-) ?std.meta.FieldType(@TypeOf(extractor).Type, field) {
+) ?@FieldType(@TypeOf(extractor).Type, @tagName(field)) {
     return extractor.get(field, self.parsed.tree);
 }
 
@@ -1760,6 +1753,7 @@ fn addDiagnostic(
 /// Internally represented by a "treap" of doubly linked lists of `TaggedString` nodes.
 pub const Inserts = struct {
     pub const TaggedString = struct {
+        node: std.DoublyLinkedList.Node = .{},
         free: bool,
         string: String,
     };
@@ -1769,7 +1763,7 @@ pub const Inserts = struct {
         offset: usize,
         /// Has the insert been picked up by a different insert?
         picked: bool = false,
-        inserts: std.DoublyLinkedList(TaggedString),
+        inserts: std.DoublyLinkedList,
 
         pub fn order(a: @This(), b: @This()) std.math.Order {
             return std.math.order(a.offset, b.offset);
@@ -1777,31 +1771,34 @@ pub const Inserts = struct {
     };
     pub const Treap = std.Treap(Insert, Insert.order);
     inserts: Treap = .{},
+    allocator: std.mem.Allocator = undefined,
 
     /// SAFETY: assigned in init()
     node_pool: std.heap.MemoryPool(Treap.Node) = undefined,
     /// SAFETY: assigned in init()
-    lnode_pool: std.heap.MemoryPool(std.DoublyLinkedList(TaggedString).Node) = undefined,
+    lnode_pool: std.heap.MemoryPool(std.DoublyLinkedList.Node) = undefined,
 
     pub fn init(self: *@This(), allocator: std.mem.Allocator) void {
-        self.node_pool = std.heap.MemoryPool(Treap.Node).init(allocator);
-        self.lnode_pool = std.heap.MemoryPool(std.DoublyLinkedList(TaggedString).Node).init(allocator);
+        self.allocator = allocator;
+        self.node_pool = .empty;
+        self.lnode_pool = .empty;
     }
 
     pub fn deinit(self: *@This(), allocator: std.mem.Allocator) void {
         // deinit contents
         var it = self.inserts.inorderIterator();
         while (it.current) |node| : (_ = it.next()) {
-            while (node.key.inserts.pop()) |item| {
-                if (item.data.free) {
-                    allocator.free(item.data.string);
+            while (node.key.inserts.pop()) |item_node| {
+                const item: *TaggedString = @fieldParentPtr("node", item_node);
+                if (item.free) {
+                    allocator.free(item.string);
                 }
             }
         }
 
         // deinit the wrapping nodes
-        self.node_pool.deinit();
-        self.lnode_pool.deinit();
+        self.node_pool.deinit(allocator);
+        self.lnode_pool.deinit(allocator);
     }
 
     /// Used for variable watches (needto be executed before a breakpoint)
@@ -1816,13 +1813,14 @@ pub const Inserts = struct {
     }
 
     fn insertHeadImpl(self: *@This(), string: String, offset: usize, free: bool) std.mem.Allocator.Error!void {
-        var entry = self.inserts.getEntryFor(.{ .offset = offset, .inserts = std.DoublyLinkedList(TaggedString){} });
-        const new_lnode = try self.lnode_pool.create();
-        new_lnode.* = .{ .data = .{ .string = string, .free = free } };
+        var entry = self.inserts.getEntryFor(.{ .offset = offset, .inserts = .{} });
+        const new_lnode = try self.lnode_pool.create(self.allocator);
+        const new_tagged: *TaggedString = @fieldParentPtr("node", new_lnode);
+        new_tagged.* = .{ .string = string, .free = free };
         if (entry.node) |node| {
             node.key.inserts.prepend(new_lnode);
         } else {
-            const new_node = try self.node_pool.create();
+            const new_node = try self.node_pool.create(self.allocator);
             entry.key.inserts.prepend(new_lnode);
             entry.set(new_node);
         }
@@ -1844,10 +1842,11 @@ pub const Inserts = struct {
         var entry = self.inserts.getEntryFor(Insert{
             .offset = offset,
             .consume_next = consume_next,
-            .inserts = std.DoublyLinkedList(TaggedString){},
+            .inserts = .{},
         });
-        const new_lnode = try self.lnode_pool.create();
-        new_lnode.* = .{ .data = .{ .string = string, .free = free } };
+        const new_lnode = try self.lnode_pool.create(self.allocator);
+        const new_tagged: *TaggedString = @fieldParentPtr("node", new_lnode);
+        new_tagged.* = .{ .string = string, .free = free };
         if (entry.node) |node| {
             node.key.inserts.append(new_lnode);
             if (node.key.consume_next != consume_next) {
@@ -1855,17 +1854,18 @@ pub const Inserts = struct {
                 node.key.consume_next = @max(node.key.consume_next, consume_next);
             }
         } else {
-            const new_node = try self.node_pool.create();
+            const new_node = try self.node_pool.create(self.allocator);
             entry.key.inserts.append(new_lnode);
             entry.set(new_node);
         }
-        if (builtin.mode == .Debug) if (entry.node) |node| {
+        if (builtin.optimize == .debug) if (entry.node) |node| {
             if (node.prev()) |prev| {
                 if (prev.key.offset + prev.key.consume_next > offset) {
+                    const last_tagged: *TaggedString = @fieldParentPtr("node", prev.key.inserts.last.?);
                     log.warn("Inserting '{s}' at {d} into overlapping '{s}' at {d} (consumes {d}, overlap by {d})", .{
                         string,
                         offset,
-                        prev.key.inserts.last.?.data.string,
+                        last_tagged.string,
                         prev.key.offset,
                         prev.key.consume_next,
                         prev.key.offset + prev.key.consume_next - offset,
@@ -1896,9 +1896,10 @@ pub const Inserts = struct {
                     if (previous) |prev| blk: {
                         if (prev.key.offset > node.key.offset) {
                             if (it.next()) |nexter| {
+                                const nexter_tagged: *TaggedString = @fieldParentPtr("node", nexter.key.inserts.first.?);
                                 log.debug(
                                     "Nexter at {d}, cons {d}: {s}",
-                                    .{ nexter.key.offset, nexter.key.consume_next, nexter.key.inserts.first.?.data.string },
+                                    .{ nexter.key.offset, nexter.key.consume_next, nexter_tagged.string },
                                 );
                             }
                             // write the rest of code
@@ -1907,12 +1908,14 @@ pub const Inserts = struct {
                         }
                         const prev_combined = prev.key.offset + prev.key.consume_next;
                         if (prev_combined > node.key.offset) {
+                            const prev_tagged: *TaggedString = @fieldParentPtr("node", prev.key.inserts.last.?);
+                            const node_tagged: *TaggedString = @fieldParentPtr("node", node.key.inserts.first.?);
                             log.warn("Previous insert '{s}' at {d} consumes {d} and overlaps by {d} this: '{s}'", .{
-                                prev.key.inserts.last.?.data.string,
+                                prev_tagged.string,
                                 prev.key.offset,
                                 prev.key.consume_next,
                                 prev_combined - node.key.offset,
-                                node.key.inserts.first.?.data.string,
+                                node_tagged.string,
                             });
                         }
                         break :blk prev_combined;
@@ -1924,7 +1927,7 @@ pub const Inserts = struct {
                 if (!node.key.picked) { // TODO picked on individual TaggedStrings
                     var inserts_iter = inserts.first;
                     while (inserts_iter) |inserts_node| : (inserts_iter = inserts_node.next) { //for each part to insert at the same offset
-                        const to_insert = inserts_node.data;
+                        const to_insert: *TaggedString = @fieldParentPtr("node", inserts_node);
                         // skip multiple consecutive newlines
                         var from: usize = 0;
                         if (result.items.len > 0 and result.items[result.items.len - 1] == '\n') {

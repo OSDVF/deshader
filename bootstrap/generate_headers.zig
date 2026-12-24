@@ -14,7 +14,7 @@
 // along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 const std = @import("std");
-const deshader = @import("deshader");
+const deshader = @import("deshader_stubs");
 const header_gen = @import("header_gen");
 const options = @import("options");
 const Ast = std.zig.Ast;
@@ -22,23 +22,17 @@ const Ast = std.zig.Ast;
 const Generator = header_gen.HeaderGen(deshader, "deshader", options.h_dir);
 
 /// Dispatch the header generator
-pub fn main() !void {
-    var gpa = std.heap.GeneralPurposeAllocator(.{}){};
-    defer _ = gpa.deinit();
-    var arena = std.heap.ArenaAllocator.init(gpa.allocator());
-    defer arena.deinit();
-    const arena_allocator = arena.allocator();
+pub fn main(init: std.process.Init) !void {
+    const arena_allocator = init.arena.allocator();
     var gen = Generator.init();
 
     // Find function argument names
-    const allocator = gpa.allocator();
+    const allocator = init.gpa;
     defer gen.names.deinit(allocator);
-    inline for (options.filePaths) |file| {
-        const handle = try std.fs.openFileAbsolute(file, .{});
-        defer handle.close();
-        const content = try handle.readToEndAllocOptions(allocator, 10_000_000, null, 1, 0);
+    inline for (.{ options.typesPath, options.instrumentationPath, options.shadersPath }) |file| {
+        const content = try std.Io.Dir.cwd().readFileAllocOptions(init.io, file, allocator, .limited(10_000_000), .of(u8), 0);
         defer allocator.free(content);
-        var ast = try Ast.parse(allocator, content, .zig);
+        var ast = try Ast.parse(allocator, content, .{});
         defer ast.deinit(allocator);
 
         for (ast.rootDecls()) |decl| {
@@ -55,13 +49,16 @@ pub fn main() !void {
                 );
             } else if (ast.fullVarDecl(decl)) |v| {
                 // Process declaration of function pointers in structs
-                if (ast.fullContainerDecl(&params, v.ast.init_node)) |c| {
+                const init_node = v.ast.init_node.unwrap() orelse continue;
+                if (ast.fullContainerDecl(&params, init_node)) |c| {
                     for (c.ast.members) |m| {
                         if (ast.fullContainerField(m)) |f| {
-                            if (ast.fullPtrType(switch (ast.nodes.items(.tag)[f.ast.type_expr]) {
-                                .optional_type => ast.nodes.items(.data)[f.ast.type_expr].lhs,
-                                else => f.ast.type_expr,
-                            })) |ptr| {
+                            const type_expr0 = f.ast.type_expr.unwrap() orelse continue;
+                            const type_expr = switch (ast.nodeTag(type_expr0)) {
+                                .optional_type => ast.nodeData(type_expr0).node,
+                                else => type_expr0,
+                            };
+                            if (ast.fullPtrType(type_expr)) |ptr| {
                                 if (ast.fullFnProto(params[0..1], ptr.ast.child_type)) |p| {
                                     try findFunctionArguments(
                                         &ast,
@@ -83,8 +80,8 @@ pub fn main() !void {
         }
     }
 
-    gen.exec(header_gen.C_Generator(.C));
-    gen.exec(header_gen.C_Generator(.Cpp));
+    gen.exec(init.io, header_gen.C_Generator(.C));
+    gen.exec(init.io, header_gen.C_Generator(.Cpp));
 }
 
 fn findFunctionArguments(
