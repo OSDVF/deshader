@@ -35,9 +35,6 @@ var dependencies_step: Dependencies = undefined;
 // SAFETY: assigned very early in build()
 var options: Options = undefined;
 
-var threaded: std.Io.Threaded = .init_single_threaded;
-const io = threaded.io();
-
 pub fn build(b: *std.Build) !void {
     var target = b.standardTargetOptions(.{});
     const optimize: std.lang.Optimize = switch (b.graph.release_mode) {
@@ -58,11 +55,11 @@ pub fn build(b: *std.Build) !void {
 
     // do not deinit env, because it will be used in DependeciesStep in make phase
     const host_libs_location = switch (targetTarget) {
-        .windows => if (builtin.os.tag == .windows) system32 else try winepath(b.allocator, system32, false),
+        .windows => if (builtin.os.tag == .windows) system32 else try winepath(b.allocator, b.graph.io, system32, false),
         .macos => if (builtin.os.tag == .macos)
             "/"
         else
-            pathExists("/usr/libexec/darling/") orelse pathExists("/usr/local/libexec/darling/") orelse return error.NoDarling,
+            pathExists(b.graph.io, "/usr/libexec/darling/") orelse pathExists(b.graph.io, "/usr/local/libexec/darling/") orelse return error.NoDarling,
         else => getLdConfigPath(b),
     };
 
@@ -427,7 +424,7 @@ pub fn build(b: *std.Build) !void {
         }
         for (GlLibNames) |libName| {
             if (try PositronSdk.fileWithPrefixExists(b.allocator, b.graph.io, host_libs_location, libName)) |real_name| {
-                run_symbol_enum.addArg(try hostToTargetPath(b.allocator, targetTarget, real_name, host_libs_location));
+                run_symbol_enum.addArg(try hostToTargetPath(b.allocator, b.graph.io, targetTarget, real_name, host_libs_location));
             } else {
                 if (options.ignore_missing) {
                     log.warn("Missing library {s}", .{libName});
@@ -439,7 +436,7 @@ pub fn build(b: *std.Build) !void {
         }
         if (!use_darling) {
             if (try PositronSdk.fileWithPrefixExists(b.allocator, b.graph.io, host_libs_location, VulkanLibName)) |real_name| {
-                run_symbol_enum.addArg(try hostToTargetPath(b.allocator, targetTarget, real_name, host_libs_location));
+                run_symbol_enum.addArg(try hostToTargetPath(b.allocator, b.graph.io, targetTarget, real_name, host_libs_location));
             } else {
                 if (options.ignore_missing) {
                     log.warn("Missing library {s}", .{VulkanLibName});
@@ -702,7 +699,7 @@ pub fn build(b: *std.Build) !void {
 
             const native_target = builtin.target;
             const n_paths = try std.zig.system.NativePaths.detect(arena.allocator(), b.graph.io, &native_target, &b.graph.environ_map);
-            for (n_paths.lib_dirs.items) |lib_dir| if (pathExists(lib_dir)) |_| {
+            for (n_paths.lib_dirs.items) |lib_dir| if (pathExists(b.graph.io, lib_dir)) |_| {
                 nfd.root_module.addLibraryPath(.{ .cwd_relative = lib_dir });
                 launcher_exe.root_module.addLibraryPath(.{ .cwd_relative = lib_dir });
             };
@@ -1093,7 +1090,7 @@ pub fn createSubExample(compile: *std.Build.Step.Compile, comptime name: String,
     else
         compile.rootModuleTarget();
     const n_paths = try std.zig.system.NativePaths.detect(arena.allocator(), b.graph.io, &native_target, &b.graph.environ_map);
-    for (n_paths.lib_dirs.items) |lib_dir| if (pathExists(lib_dir)) |_| {
+    for (n_paths.lib_dirs.items) |lib_dir| if (pathExists(b.graph.io, lib_dir)) |_| {
         subExe.root_module.addLibraryPath(.{ .cwd_relative = lib_dir });
     };
     for (n_paths.include_dirs.items) |include_dir| {
@@ -1247,7 +1244,7 @@ fn linkGlew(c: *std.Build.Step.Compile, prefer_system: bool, triplet: String, de
     }
 }
 
-fn winepath(alloc: std.mem.Allocator, path: String, toWindows: bool) !String {
+fn winepath(alloc: std.mem.Allocator, io: std.Io, path: String, toWindows: bool) !String {
     const result = try std.process.run(alloc, io, .{ .argv = &.{ "winepath", if (toWindows) "-w" else "-u", path } });
     if (result.term == .exited) {
         if (result.term.exited == 0) {
@@ -1279,7 +1276,7 @@ fn getLdConfigPath(b: *std.Build) String { // searches for libGL
     return "/usr/lib/";
 }
 
-fn pathExists(path: String) ?String {
+fn pathExists(io: std.Io, path: String) ?String {
     if (std.Io.Dir.accessAbsolute(io, path, .{})) {
         return path;
     } else |_| {
@@ -1287,12 +1284,12 @@ fn pathExists(path: String) ?String {
     }
 }
 
-fn hostToTargetPath(alloc: std.mem.Allocator, target: std.Target.Os.Tag, path: String, target_sysroot_in_host: String) !String {
+fn hostToTargetPath(alloc: std.mem.Allocator, io: std.Io, target: std.Target.Os.Tag, path: String, target_sysroot_in_host: String) !String {
     @setEvalBranchQuota(3000);
     if (target == builtin.os.tag) {
         return path;
     } else switch (target) {
-        .windows => return winepath(alloc, path, true),
+        .windows => return winepath(alloc, io, path, true),
         .macos => if (std.mem.startsWith(u8, path, target_sysroot_in_host)) {
             return path[target_sysroot_in_host.len - 1 ..];
         } else if (try ctregex.search("/home/.*/.darling", .{}, path)) |found| {

@@ -56,7 +56,7 @@ pub fn EventDispatcher(comptime Event: type, comptime Async: bool) type {
         pub fn dispatchAsync(self: *Self, event: Event, arena: std.heap.ArenaAllocator) !void {
             try self.queue.append(
                 self.allocator,
-                .{ .event = event, .arena = arena, .from = if (builtin.optimize == .debug) @errorReturnTrace() else null },
+                .{ .event = event, .arena = arena, .from = if (builtin.optimize == .debug) @errorReturnTrace() else {} },
             );
         }
 
