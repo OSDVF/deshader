@@ -33,8 +33,9 @@ const OriginalLibDir: ?String = switch (builtin.os.tag) {
     else => @compileError("Unsupported OS"),
 };
 const DefaultDllNames = .{ "opengl32.dll", "vulkan-1.dll" };
+const DynLib = if (builtin.os.tag == .windows) common.WinDynLib else std.DynLib;
 /// SAFETY: initialized in `findDeshader()`
-var deshader_lib: std.DynLib = undefined;
+var deshader_lib: DynLib = undefined;
 /// SAFETY: initialized in main()
 var this_dir: String = undefined;
 var will_show_gui = false;
@@ -219,10 +220,11 @@ pub fn main(init: std.process.Init) !u8 {
             var deshader_path_buffer = try common.allocator.alloc(if (builtin.os.tag == .windows) u16 else u8, std.Io.Dir.max_name_bytes);
             defer common.allocator.free(deshader_path_buffer);
             const deshader_path = switch (builtin.os.tag) {
-                .windows => try std.unicode.utf16LeToUtf8Alloc(
-                    common.allocator,
-                    try std.os.windows.GetModuleFileNameW(deshader_lib.inner.dll, @ptrCast(deshader_path_buffer), std.Io.Dir.max_path_bytes - 1),
-                ),
+                .windows => blk: {
+                    const len = c.GetModuleFileNameW(@ptrFromInt(@intFromPtr(deshader_lib.dll)), @ptrCast(deshader_path_buffer), std.Io.Dir.max_path_bytes - 1);
+                    if (len == 0) return error.DeshaderPathResolutionFailed;
+                    break :blk try std.unicode.utf16LeToUtf8Alloc(common.allocator, deshader_path_buffer[0..len]);
+                },
                 .linux => resolve: {
                     if (c.dlinfo(deshader_lib.inner.handle, c.RTLD_DI_ORIGIN, @ptrCast(deshader_path_buffer)) != 0) {
                         log.err("Failed to get deshader library path. Error: {?s}", .{common.C.dlerror()});
@@ -402,21 +404,26 @@ fn symlinkLibToLib(cwd: std.Io.Dir, target_path: String, symlink_dir: String, dl
     const symlink_path = try path.join(common.allocator, &[_]String{ symlink_dir, dll_name });
     defer common.allocator.free(symlink_path);
 
-    const stdout = std.io.getStdOut().writer();
-    const stdin = std.io.getStdIn().reader();
-    if (cwd.access(symlink_path, .{})) {
+    var stdout_buf: [1024]u8 = undefined;
+    var stdout_writer = std.Io.File.stdout().writer(common.io, &stdout_buf);
+    const stdout = &stdout_writer.interface;
+    var stdin_buf: [1024]u8 = undefined;
+    var stdin_reader = std.Io.File.stdin().reader(common.io, &stdin_buf);
+    const stdin = &stdin_reader.interface;
+    if (cwd.access(common.io, symlink_path, .{})) {
         log.debug("Symlink at {s} already exists", .{symlink_path});
-        if (cwd.readLink(symlink_path, &buffer)) |previous_target| {
+        if (cwd.readLink(common.io, symlink_path, &buffer)) |previous_len| {
+            const previous_target = buffer[0..previous_len];
             if (std.mem.eql(u8, previous_target, target_path)) {
                 try stdout.print("Symlink at {s} to {s} already exists\n", .{ symlink_path, previous_target });
+                try stdout.flush();
             } else {
                 while (!yes and blk: {
                     try stdout.print("Do you want to replace symlink at {s} to {s} by Deshader [y/N]?\n", .{ symlink_path, previous_target });
-                    const input = try stdin.readUntilDelimiterOrEofAlloc(common.allocator, '\n', 10);
-                    if (input == null) break :blk true; //repeat
-                    defer common.allocator.free(input.?);
-                    if (std.ascii.toLower(input.?[0]) == 'y') break :blk false;
-                    if (std.ascii.toLower(input.?[0]) == 'n') return;
+                    try stdout.flush();
+                    const input = try stdin.takeDelimiter('\n') orelse break :blk true; //repeat
+                    if (input.len > 0 and std.ascii.toLower(input[0]) == 'y') break :blk false;
+                    if (input.len > 0 and std.ascii.toLower(input[0]) == 'n') return;
                     break :blk true; //repeat
                 }) {}
             }
@@ -425,15 +432,14 @@ fn symlinkLibToLib(cwd: std.Io.Dir, target_path: String, symlink_dir: String, dl
 
             while (!yes and blk: {
                 try stdout.print("Do you want to replace file {s} by a symlink to {s} [y/N]?\n", .{ symlink_path, target_path });
-                const input = try stdin.readUntilDelimiterOrEofAlloc(common.allocator, '\n', 10);
-                if (input == null) break :blk true; //repeat
-                defer common.allocator.free(input.?);
-                if (std.ascii.toLower(input.?[0]) == 'y') break :blk false;
-                if (std.ascii.toLower(input.?[0]) == 'n') return;
+                try stdout.flush();
+                const input = try stdin.takeDelimiter('\n') orelse break :blk true; //repeat
+                if (input.len > 0 and std.ascii.toLower(input[0]) == 'y') break :blk false;
+                if (input.len > 0 and std.ascii.toLower(input[0]) == 'n') return;
                 break :blk true; //repeat
             }) {}
         }
-        try std.posix.unlink(symlink_path);
+        try cwd.deleteFile(common.io, symlink_path);
     } else |err| {
         err catch {};
     }
@@ -442,18 +448,15 @@ fn symlinkLibToLib(cwd: std.Io.Dir, target_path: String, symlink_dir: String, dl
     log.info("Created symlink at {s} to {s}", .{ symlink_path, target_path });
 }
 
-fn dlopenAbsolute(p: String) !std.DynLib {
-    if (builtin.os.tag == .windows) {
-        const handle = try common.LoadLibraryEx(p, false);
-        return std.DynLib{ .inner = .{ .dll = @ptrCast(handle) } };
-    } else {
-        return std.DynLib.open(p);
-    }
+fn dlopenAbsolute(p: String) !DynLib {
+    // WinDynLib.open (Windows) and std.DynLib.open (POSIX) have the same behavior here.
+    return DynLib.open(p);
 }
 fn browseFile() ?String {
     // SAFETY: assigned right after by NFD
     var out_path: [*:0]c.nfdchar_t = undefined;
-    const result: c.nfdresult_t = c.NFD_OpenDialog(null, null, @ptrCast(&out_path));
+    // NFD-Extended's NFD_OpenDialog macro maps to NFD_OpenDialogU8(outPath, filterList, filterCount, defaultPath)
+    const result: c.nfdresult_t = c.NFD_OpenDialog(@ptrCast(&out_path), null, 0, null);
     switch (result) {
         c.NFD_OKAY => return std.mem.span(out_path),
         c.NFD_CANCEL => return null,

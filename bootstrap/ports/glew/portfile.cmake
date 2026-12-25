@@ -21,6 +21,7 @@ vcpkg_extract_source_archive(
         fix-LNK2019.patch
         base_address.patch # Accepted upstream as https://github.com/nigels-com/glew/commit/ef7d12ecb7f1f336f6d3a80cebd6163b2c094108
         crt.patch
+        no-nostdlib.patch # Zig 0.17 no longer links compiler_rt with -nostdlib (___chkstk_ms became unresolved)
 )
 
 vcpkg_cmake_configure(

@@ -26,7 +26,13 @@ const String = []const u8;
 const ZString = [:0]const u8;
 const CString = [*:0]const u8;
 const GetProcAddressSignature = *const fn (name: CString) callconv(.c) ?gl.PROC;
-const DynLib = if (builtin.link_libc) std.DynLib else common.C.DlDynLib(@ptrCast(&dlopen));
+// std.DynLib no longer supports Windows as of Zig 0.17, so use our own implementation there.
+const DynLib = if (builtin.os.tag == .windows)
+    common.WinDynLib
+else if (builtin.link_libc)
+    std.DynLib
+else
+    common.C.DlDynLib(@ptrCast(&dlopen));
 
 // TODO multi-context
 // TODO wasm
@@ -345,7 +351,7 @@ comptime {
             .section = "__DATA,__interpose",
         });
     }
-    @export(&INTERPOSE.dlopen, .{ .name = "dlopen" });
+    if (builtin.os.tag != .windows) @export(&INTERPOSE.dlopen, .{ .name = "dlopen" });
 }
 
 const _known_gl_loaders =

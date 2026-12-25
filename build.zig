@@ -232,7 +232,7 @@ pub fn build(b: *std.Build) !void {
             if (old) |o| o else "",
             if (options.lib_assert) "" else " -DNDEBUG",
             if (options.strip) "" else " -g",
-            if (options.unwind != null and options.unwind != .none) " -funwind-tables" else " -fno-unwind-tables",
+            if ((options.unwind != null and options.unwind != .none) or target.result.os.tag == .windows) " -funwind-tables" else " -fno-unwind-tables",
             if (options.stack_check) " -fstack-check" else " -fno-stack-check",
             if (options.stack_protector) " -fstack-protector" else " -fno-stack-protector",
         });
@@ -406,12 +406,19 @@ pub fn build(b: *std.Build) !void {
     // Symbol Enumeration
     const use_darling = b.systemIntegrationOption("darling", .{});
     const use_wine = b.systemIntegrationOption("wine", .{});
+    // Running the prebuilt dumpbin.exe through wine explicitly instead of relying on
+    // binfmt_misc: that does not work inside unprivileged containers (e.g. act) and
+    // conflicts with mono's MZ registration on some hosts.
+    const wine_dumpbin = targetTarget == .windows and builtin.os.tag != .windows;
     const run_symbol_enum_cmd: ?*std.Build.Step.Run = if (!hasDylibCache) configure: { // OpenGL is not directly available in the form of dynamic library on macOS >= 11.x
         const run_symbol_enum = b.addSystemCommand(switch (targetTarget) {
-            .windows => &.{
-                "bootstrap/tools/dumpbin.exe",
-                "/exports",
-            },
+            .windows => if (wine_dumpbin)
+                &.{ "wine", "bootstrap/tools/dumpbin.exe", "/exports" }
+            else
+                &.{
+                    "bootstrap/tools/dumpbin.exe",
+                    "/exports",
+                },
             .macos => if (use_darling)
                 &.{ "darling", "shell", "nm", "--format=posix", "--defined-only", "-ap" }
             else
@@ -420,6 +427,8 @@ pub fn build(b: *std.Build) !void {
         });
         if (use_wine) {
             _ = try std.process.run(b.allocator, b.graph.io, .{ .argv = &.{ "wineserver", "-k" } }); // To apply the new WINEDEBUG settings
+        }
+        if (use_wine or wine_dumpbin) {
             run_symbol_enum.setEnvironmentVariable("WINEDEBUG", "-all"); //otherwise expectStdErrEqual("") will not ignore fixme messages
         }
         for (GlLibNames) |libName| {

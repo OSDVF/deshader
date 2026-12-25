@@ -51,7 +51,7 @@ pub fn getSelfThreadName(io: std.Io, allocator: std.mem.Allocator) !String {
         var buffer: [*c]std.os.windows.WCHAR = undefined;
         const result = c.GetThreadDescription(getSelfThreadId(), &buffer);
         if (result == 0) {
-            return std.os.windows.unexpectedError(std.os.windows.kernel32.GetLastError());
+            return std.os.windows.unexpectedError(std.os.windows.GetLastError());
         }
         defer _ = c.LocalFree(buffer);
         const len = std.unicode.wtf16LeToWtf8(&result_buffer, std.mem.span(buffer));

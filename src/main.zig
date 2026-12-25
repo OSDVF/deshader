@@ -354,7 +354,7 @@ pub fn DllMain(
             else => {},
         }
     }
-    return std.os.windows.TRUE;
+    return std.os.windows.BOOL.TRUE;
 }
 comptime {
     if (options.otype != .None) {

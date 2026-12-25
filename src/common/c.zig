@@ -1,5 +1,6 @@
 const builtin = @import("builtin");
 const std = @import("std");
+const c_sys = @import("c_sys");
 
 const ZString = [:0]const u8;
 
@@ -22,13 +23,13 @@ pub const c = struct {
     /// NOTICE: uses global buffer for reading the error message, so copy the result before calling again
     /// (or to be sure that no other thread will use it)
     pub fn lastError() ZString {
-        const err = std.os.windows.kernel32.GetLastError();
+        const err = std.os.windows.GetLastError();
         // 614 is the length of the longest windows error description
         var buf_wstr: [614:0]u16 = undefined;
-        const len = std.os.windows.kernel32.FormatMessageW(
-            std.os.windows.FORMAT_MESSAGE_FROM_SYSTEM | std.os.windows.FORMAT_MESSAGE_IGNORE_INSERTS,
+        const len = c_sys.FormatMessageW(
+            c_sys.FORMAT_MESSAGE_FROM_SYSTEM | c_sys.FORMAT_MESSAGE_IGNORE_INSERTS,
             null,
-            err,
+            @intFromEnum(err),
             (std.os.windows.LANG.NEUTRAL << 10) | std.os.windows.SUBLANG.DEFAULT,
             &buf_wstr,
             buf_wstr.len,

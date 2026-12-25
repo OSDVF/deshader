@@ -1101,11 +1101,18 @@ pub const StatPayload = struct {
     };
 
     pub fn fromPhysical(physical: anytype, file_type: FileType) @This() {
+        // Zig 0.17.1 std bug: the Windows `Permissions.readOnly()` references the
+        // `windows.FILE_ATTRIBUTE_READONLY` constant that was removed from std.
+        // Use the new `FILE.ATTRIBUTE` bitfield instead.
+        const read_only = if (@hasDecl(@TypeOf(physical.permissions), "toAttributes"))
+            @as(std.os.windows.FILE.ATTRIBUTE, @bitCast(@intFromEnum(physical.permissions))).READONLY
+        else
+            physical.permissions.readOnly();
         return StatPayload{
             .accessed = if (physical.atime) |t| t.toMicroseconds() else 0,
             .modified = physical.mtime.toMicroseconds(),
             .created = physical.ctime.toMicroseconds(),
-            .permissions = if (physical.permissions.readOnly()) Permissions.ReadOnly else Permissions.ReadWrite,
+            .permissions = if (read_only) Permissions.ReadOnly else Permissions.ReadWrite,
             .type = @intFromEnum(file_type),
             .size = @intCast(physical.size),
         };

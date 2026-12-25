@@ -49,7 +49,9 @@ pub fn initSubprocess(self: *@This(), argv: []const String, cwd: ?String) !std.p
         .gid = if (builtin.target.os.tag == .windows or builtin.target.os.tag == .wasi) {} else null,
         .pgid = if (builtin.target.os.tag == .windows or builtin.target.os.tag == .wasi) {} else null,
         .stdin = .ignore,
-        .stdout = .inherit,
+        // Redirect stdout to stderr: at configure time this process's stdout is
+        // the build configuration file, so inherited child output would corrupt it.
+        .stdout = .{ .file = std.Io.File.stderr() },
         .stderr = .inherit,
         .expand_arg0 = .no_expand,
     };

@@ -447,7 +447,7 @@ fn resolveSelfDllTarget(allocator: std.mem.Allocator) !String {
     if (builtin.os.tag == .windows) { // On windows, deshader may be symlinked
         defer common.allocator.free(self);
         const f = try std.Io.Dir.cwd().openFile(common.io, self, .{});
-        defer f.close();
+        defer f.close(common.io);
         return common.readLinkAbsolute(common.allocator, self) catch try common.allocator.dupe(u8, self);
     }
     return self;

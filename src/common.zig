@@ -230,15 +230,15 @@ pub fn selfDllPathAlloc(a: std.mem.Allocator, concat_with: String) !String {
             var path: [std.Io.Dir.max_path_bytes]u8 = undefined;
             const length = c.GetModuleFileNameA(hm, &path, std.fs.max_path_bytes);
             if (length == 0) {
-                return std.os.windows.unexpectedError(std.os.windows.kernel32.GetLastError());
+                return std.os.windows.unexpectedError(std.os.windows.GetLastError());
             } else {
                 return try std.mem.concat(a, u8, &.{
-                    if (std.fs.readLinkAbsolute(path[0..length], &path)) |full| full else |_| path[0..length],
+                    if (std.Io.Dir.readLinkAbsolute(io, path[0..length], &path)) |full_len| path[0..full_len] else |_| path[0..length],
                     concat_with,
                 });
             }
         } else {
-            return std.os.windows.unexpectedError(std.os.windows.kernel32.GetLastError());
+            return std.os.windows.unexpectedError(std.os.windows.GetLastError());
         }
     } else if (builtin.os.tag == .linux) {
         _ = c.dl_iterate_phdr(callback, null);
@@ -269,11 +269,11 @@ pub fn LoadLibraryEx(path_or_name: String, only_system: bool) !std.os.windows.HM
             const dir = try std.unicode.utf8ToUtf16LeAllocZ(allocator, dirname);
             defer allocator.free(dir);
             if (c.AddDllDirectory(dir) == null) {
-                log.err("Failed to add DLL directory {s}: {}", .{ dirname, std.os.windows.kernel32.GetLastError() });
+                log.err("Failed to add DLL directory {s}: {}", .{ dirname, std.os.windows.GetLastError() });
             }
         }
     }
-    const path_w = (try std.os.windows.sliceToPrefixedFileW(null, std.fs.path.basename(path_or_name))).span().ptr;
+    const path_w = (try std.Io.Threaded.sliceToPrefixedFileW(null, std.fs.path.basename(path_or_name), .{})).span().ptr;
     var offset: usize = 0;
     if (path_w[0] == '\\' and path_w[1] == '?' and path_w[2] == '?' and path_w[3] == '\\') {
         // + 4 to skip over the \??\
@@ -281,18 +281,40 @@ pub fn LoadLibraryEx(path_or_name: String, only_system: bool) !std.os.windows.HM
     }
     const handle = c.LoadLibraryExW(path_w + offset, null, if (only_system) c.LOAD_LIBRARY_SEARCH_SYSTEM32 else c.LOAD_LIBRARY_SEARCH_DEFAULT_DIRS);
     if (handle == null) {
-        return std.os.windows.unexpectedError(std.os.windows.kernel32.GetLastError());
+        return std.os.windows.unexpectedError(std.os.windows.GetLastError());
     }
     return @ptrCast(handle.?);
 }
 
+/// Windows implementation of dynamic library loading with the same interface as
+/// `std.DynLib`, which no longer supports Windows as of Zig 0.17.
+pub const WinDynLib = struct {
+    dll: std.os.windows.HMODULE,
+
+    /// Trusts the file. Malicious file will be able to execute arbitrary code.
+    pub fn open(path: String) !@This() {
+        return .{ .dll = try LoadLibraryEx(path, false) };
+    }
+
+    pub fn close(self: *@This()) void {
+        // @ptrFromInt instead of @ptrCast: std's HMODULE is align(1) but c_sys's is align(4).
+        _ = c.FreeLibrary(@ptrFromInt(@intFromPtr(self.dll)));
+        self.* = undefined;
+    }
+
+    pub fn lookup(self: *@This(), comptime T: type, name: [:0]const u8) ?T {
+        const sym = c.GetProcAddress(@ptrFromInt(@intFromPtr(self.dll)), name) orelse return null;
+        return @as(T, @ptrCast(@alignCast(sym)));
+    }
+};
+
 pub fn getFullPath(alloc: std.mem.Allocator, path: String) !ZString {
     if (builtin.os.tag == .windows) {
-        const path16 = try std.os.windows.sliceToPrefixedFileW(null, path);
+        const path16 = try std.Io.Threaded.sliceToPrefixedFileW(null, path, .{});
         var buffer: [std.fs.max_path_bytes:0]u16 = undefined;
-        const length = std.os.windows.kernel32.GetFullPathNameW(path16.span().ptr, std.fs.max_path_bytes, &buffer, null);
+        const length = c.GetFullPathNameW(path16.span().ptr, std.fs.max_path_bytes, &buffer, null);
         if (length == 0) {
-            return std.os.windows.unexpectedError(std.os.windows.kernel32.GetLastError());
+            return std.os.windows.unexpectedError(std.os.windows.GetLastError());
         }
         return try std.unicode.wtf16LeToWtf8AllocZ(alloc, buffer[0..length]);
     } else {
