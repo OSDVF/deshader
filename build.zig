@@ -559,7 +559,10 @@ pub fn build(b: *std.Build) !void {
                 }),
             });
             const heade_gen_opts = b.addOptions();
-            heade_gen_opts.addOptionPathDirectory("h_dir", .{ .relative = .{ .base = .install_include, .sub_path = "deshader" } });
+            // h_dir is a generated output directory (created at install time), so it
+            // cannot be tracked as an existing input directory (addOptionPathDirectory
+            // fails on a clean tree because the directory does not exist yet).
+            heade_gen_opts.addOptionPathUntracked("h_dir", .{ .relative = .{ .base = .install_include, .sub_path = "deshader" } });
             heade_gen_opts.addOptionPath("typesPath", b.path("src/declarations/types.zig"));
             heade_gen_opts.addOptionPath("instrumentationPath", b.path("src/declarations/instrumentation.zig"));
             heade_gen_opts.addOptionPath("shadersPath", b.path("src/declarations/shaders.zig"));
