@@ -700,7 +700,7 @@ pub fn build(b: *std.Build) !void {
             .target = target,
             .optimize = optimize,
             .pie = options.linkage == .dynamic,
-            .linkage = options.linkage,
+            .linkage = .static,
             .strip = options.strip,
         });
         const nfd = nfd_dependency.artifact("nfd");
