@@ -137,13 +137,15 @@ pub fn main(init: std.process.Init) !u8 {
             const d = try findDeshader();
             defer common.allocator.free(d);
             defer deshader_lib.close();
-            const deshaderVersion = deshader_lib.lookup(*const fn () [*:0]const u8, "deshaderVersion") orelse {
+            const deshaderVersion = deshader_lib.lookup(*const fn (?*[*:0]const u8) callconv(.c) void, "deshaderVersion") orelse {
                 log.err("Could not find deshaderVersion symbol in the Deshader Library.", .{});
                 return 2;
             };
+            var version: [*:0]const u8 = undefined;
+            deshaderVersion(&version);
             var stdout_buf: [256]u8 = undefined;
             var stdout_writer = std.Io.File.stdout().writer(common.io, &stdout_buf);
-            try stdout_writer.interface.print("{s}\n", .{deshaderVersion()});
+            try stdout_writer.interface.print("{s}\n", .{version});
             try stdout_writer.interface.flush();
             return 0;
         }

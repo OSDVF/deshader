@@ -50,7 +50,7 @@ pub var initialized = false;
 pub fn milliTimestamp() i64 {
     return std.Io.Clock.real.now(io).toMilliseconds();
 }
-var self_exe: ?String = null;
+var self_exe: ?[:0]const u8 = null;
 pub const env_prefix = "DESHADER_";
 pub const default_editor_port = "8080";
 pub const default_editor_port_n = 8080;
@@ -84,6 +84,7 @@ pub fn init() !void {
 pub fn deinit() void {
     if (self_exe) |path| {
         allocator.free(path);
+        self_exe = null;
     }
     if (initialized) {
         _ = env.deinit();

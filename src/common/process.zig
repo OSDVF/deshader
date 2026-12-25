@@ -78,6 +78,6 @@ pub fn getSelfThreadName(io: std.Io, allocator: std.mem.Allocator) !String {
 }
 
 /// Wraps std.process.executablePathAlloc
-pub fn selfExePath(io: std.Io, allocator: std.mem.Allocator) !String {
+pub fn selfExePath(io: std.Io, allocator: std.mem.Allocator) ![:0]const u8 {
     return try std.process.executablePathAlloc(io, allocator);
 }
