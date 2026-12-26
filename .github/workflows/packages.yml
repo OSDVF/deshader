@@ -26,9 +26,9 @@ jobs:
   ubuntu-mutli:
     strategy:
         matrix:
-            os: [ubuntu-22.04, ubuntu-24.04]
+            os: [ubuntu-22.04, ubuntu-24.04, ubuntu-26.04]
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 15 # Usually runs for 6.5 minutes
+    timeout-minutes: 20 # Usually runs for 8 minutes
     if: ${{ (github.event_name == 'workflow_dispatch' || startsWith(github.ref, 'refs/tags/')) && !contains(github.event.head_commit.message, 'skip linux') }}
     steps:
       - uses: actions/checkout@v4
