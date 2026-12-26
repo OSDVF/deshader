@@ -19,6 +19,9 @@
     },
     "ignore": [
         "libs",
-        "zig-out"
+        "zig-out",
+        "zig-pkg",
+        ".zig-cache",
+        ".build"
     ]
 }

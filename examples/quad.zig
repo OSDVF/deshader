@@ -1,7 +1,6 @@
 const std = @import("std");
 const glfw = @import("zig_glfw");
 const gl = @import("gl");
-const c = @import("c_glfw");
 const engine = @import("engine.zig");
 
 const vertex_source = @embedFile("vertex.vert");

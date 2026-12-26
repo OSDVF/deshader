@@ -1,17 +1,10 @@
 // Copyright (C) 2025  Ondřej Sabela
 //
-// This program is free software: you can redistribute it and/or modify
-// it under the terms of the GNU General Public License as published by
-// the Free Software Foundation, either version 3 of the License, or
-// (at your option) any later version.
+// SPDX-License-Identifier: LicenseRef-MITNC-1.1
+// Rights-Reserved: TDM reserved under EU 2019/790 Art. 4(3), subject to LICENSE
 //
-// This program is distributed in the hope that it will be useful,
-// but WITHOUT ANY WARRANTY; without even the implied warranty of
-// MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
-// GNU General Public License for more details.
-//
-// You should have received a copy of the GNU General Public License
-// along with this program. If not, see <https://www.gnu.org/licenses/>.
+// This file is part of Deshader and is licensed under the
+// MIT + No Capture License (MITNC-1.1). See LICENSE.md for details.
 
 //! `make`s opengl definitions, installs node.js dependencies for the editor and editor extension, and builds VCPKG dependencies for Windows
 
@@ -69,6 +62,7 @@ pub fn editor(self: *@This()) !void {
     const b = self.step.owner;
 
     // Check for Bun
+    // SAFETY: runAllowFail initializes exit_code before it is read.
     var exit_code: u8 = undefined;
     if (b.runAllowFail(&.{ "bun", "--version" }, &exit_code, .inherit)) |output| check: {
         const version = std.SemanticVersion.parse(std.mem.trim(u8, output, " \t\n")) catch |err| {

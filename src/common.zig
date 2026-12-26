@@ -1,17 +1,10 @@
 // Copyright (C) 2025  Ondřej Sabela
 //
-// This program is free software: you can redistribute it and/or modify
-// it under the terms of the GNU General Public License as published by
-// the Free Software Foundation, either version 3 of the License, or
-// (at your option) any later version.
+// SPDX-License-Identifier: LicenseRef-MITNC-1.1
+// Rights-Reserved: TDM reserved under EU 2019/790 Art. 4(3), subject to LICENSE
 //
-// This program is distributed in the hope that it will be useful,
-// but WITHOUT ANY WARRANTY; without even the implied warranty of
-// MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
-// GNU General Public License for more details.
-//
-// You should have received a copy of the GNU General Public License
-// along with this program. If not, see <https://www.gnu.org/licenses/>.
+// This file is part of Deshader and is licensed under the
+// MIT + No Capture License (MITNC-1.1). See LICENSE.md for details.
 
 const std = @import("std");
 const builtin = @import("builtin");
@@ -69,6 +62,7 @@ pub const null_trace = std.builtin.StackTrace{
     .instruction_addresses = &.{},
 };
 
+// SAFETY: assigned in init() before any use of io.
 var threaded: std.Io.Threaded = undefined;
 
 pub fn init() !void {
@@ -300,6 +294,7 @@ pub const WinDynLib = struct {
     pub fn close(self: *@This()) void {
         // @ptrFromInt instead of @ptrCast: std's HMODULE is align(1) but c_sys's is align(4).
         _ = c.FreeLibrary(@ptrFromInt(@intFromPtr(self.dll)));
+        // SAFETY: marks the closed handle as invalid so it cannot be reused.
         self.* = undefined;
     }
 

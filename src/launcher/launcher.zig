@@ -1,17 +1,10 @@
 // Copyright (C) 2025  Ondřej Sabela
 //
-// This program is free software: you can redistribute it and/or modify
-// it under the terms of the GNU General Public License as published by
-// the Free Software Foundation, either version 3 of the License, or
-// (at your option) any later version.
+// SPDX-License-Identifier: LicenseRef-MITNC-1.1
+// Rights-Reserved: TDM reserved under EU 2019/790 Art. 4(3), subject to LICENSE
 //
-// This program is distributed in the hope that it will be useful,
-// but WITHOUT ANY WARRANTY; without even the implied warranty of
-// MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
-// GNU General Public License for more details.
-//
-// You should have received a copy of the GNU General Public License
-// along with this program. If not, see <https://www.gnu.org/licenses/>.
+// This file is part of Deshader and is licensed under the
+// MIT + No Capture License (MITNC-1.1). See LICENSE.md for details.
 
 const std = @import("std");
 const builtin = @import("builtin");
@@ -141,6 +134,7 @@ pub fn main(init: std.process.Init) !u8 {
                 log.err("Could not find deshaderVersion symbol in the Deshader Library.", .{});
                 return 2;
             };
+            // SAFETY: deshaderVersion assigns version through the pointer before use.
             var version: [*:0]const u8 = undefined;
             deshaderVersion(&version);
             var stdout_buf: [256]u8 = undefined;
@@ -223,7 +217,11 @@ pub fn main(init: std.process.Init) !u8 {
             defer common.allocator.free(deshader_path_buffer);
             const deshader_path = switch (builtin.os.tag) {
                 .windows => blk: {
-                    const len = c.GetModuleFileNameW(@ptrFromInt(@intFromPtr(deshader_lib.dll)), @ptrCast(deshader_path_buffer), std.Io.Dir.max_path_bytes - 1);
+                    const len = c.GetModuleFileNameW(
+                        @ptrFromInt(@intFromPtr(deshader_lib.dll)),
+                        @ptrCast(deshader_path_buffer),
+                        std.Io.Dir.max_path_bytes - 1,
+                    );
                     if (len == 0) return error.DeshaderPathResolutionFailed;
                     break :blk try std.unicode.utf16LeToUtf8Alloc(common.allocator, deshader_path_buffer[0..len]);
                 },
@@ -358,7 +356,10 @@ pub fn main(init: std.process.Init) !u8 {
                     target.kill(common.io);
                 } else {
                     try std.posix.kill(-target.id.?, std.posix.SIG.TERM); // Kill the entire process group
-                    std.Io.Clock.Duration.sleep(.{ .raw = .fromMilliseconds(200), .clock = .awake }, common.io) catch {}; // Wait for the target to exit
+                    std.Io.Clock.Duration.sleep(.{
+                        .raw = .fromMilliseconds(200),
+                        .clock = .awake,
+                    }, common.io) catch {}; // Wait for the target to exit
                     std.posix.kill(-target.id.?, std.posix.SIG.KILL) catch {};
                 }
             }

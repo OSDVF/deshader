@@ -1,4 +1,3 @@
-const std = @import("std");
 
 pub fn convert(from: anytype, to: anytype) @TypeOf(to) {
     var result = to;

@@ -1,17 +1,10 @@
 // Copyright (C) 2025  Ondřej Sabela
 //
-// This program is free software: you can redistribute it and/or modify
-// it under the terms of the GNU General Public License as published by
-// the Free Software Foundation, either version 3 of the License, or
-// (at your option) any later version.
+// SPDX-License-Identifier: LicenseRef-MITNC-1.1
+// Rights-Reserved: TDM reserved under EU 2019/790 Art. 4(3), subject to LICENSE
 //
-// This program is distributed in the hope that it will be useful,
-// but WITHOUT ANY WARRANTY; without even the implied warranty of
-// MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
-// GNU General Public License for more details.
-//
-// You should have received a copy of the GNU General Public License
-// along with this program. If not, see <https://www.gnu.org/licenses/>.
+// This file is part of Deshader and is licensed under the
+// MIT + No Capture License (MITNC-1.1). See LICENSE.md for details.
 
 // zlint-disable must-return-ref -- TODO disable per line
 
@@ -329,7 +322,13 @@ pub fn Storage(comptime Stored: type, comptime Nested: type, comptime Container:
                             try stack.append(allocator, .{ .content = .{ .Dir = subdir.value_ptr }, .prev_len = current_path.items.len });
                         } else {
                             // just print the directory
-                            try result.append(allocator, try std.fmt.allocPrintSentinel(allocator, "{s}{s}/", .{ current_path.items, subdir.key_ptr.* }, 0));
+                            const entry = try std.fmt.allocPrintSentinel(
+                                allocator,
+                                "{s}{s}/",
+                                .{ current_path.items, subdir.key_ptr.* },
+                                0,
+                            );
+                            try result.append(allocator, entry);
                         }
                     }
 

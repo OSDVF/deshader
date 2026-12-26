@@ -1,5 +1,7 @@
 # Third-Party Notices
 
+Deshader itself is licensed under the MIT + No Capture License (MITNC-1.1); see LICENSE.md.
+
 The following Zig dependencies are released under MIT license.
 
 - zigglgen
@@ -10,7 +12,7 @@ The following Zig dependencies are released under MIT license.
 - uri
 - serve
 
-glsl_analyzer is released under GPL-3.0 (same as Deshader).
+glsl_analyzer is released under GPL-3.0.
 
 Examples are not a part of Deshader and are released under MIT license. They make use of zig-glfw, which is released under APACHE-2.0 or MIT license.
 

@@ -1,17 +1,10 @@
 // Copyright (C) 2025  Ondřej Sabela
 //
-// This program is free software: you can redistribute it and/or modify
-// it under the terms of the GNU General Public License as published by
-// the Free Software Foundation, either version 3 of the License, or
-// (at your option) any later version.
+// SPDX-License-Identifier: LicenseRef-MITNC-1.1
+// Rights-Reserved: TDM reserved under EU 2019/790 Art. 4(3), subject to LICENSE
 //
-// This program is distributed in the hope that it will be useful,
-// but WITHOUT ANY WARRANTY; without even the implied warranty of
-// MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
-// GNU General Public License for more details.
-//
-// You should have received a copy of the GNU General Public License
-// along with this program. If not, see <https://www.gnu.org/licenses/>.
+// This file is part of Deshader and is licensed under the
+// MIT + No Capture License (MITNC-1.1). See LICENSE.md for details.
 
 const std = @import("std");
 const builtin = @import("builtin");
@@ -59,7 +52,9 @@ pub fn build(b: *std.Build) !void {
         .macos => if (builtin.os.tag == .macos)
             "/"
         else
-            pathExists(b.graph.io, "/usr/libexec/darling/") orelse pathExists(b.graph.io, "/usr/local/libexec/darling/") orelse return error.NoDarling,
+            pathExists(b.graph.io, "/usr/libexec/darling/") orelse
+                pathExists(b.graph.io, "/usr/local/libexec/darling/") orelse
+                return error.NoDarling,
         else => getLdConfigPath(b),
     };
 
@@ -232,7 +227,10 @@ pub fn build(b: *std.Build) !void {
             if (old) |o| o else "",
             if (options.lib_assert) "" else " -DNDEBUG",
             if (options.strip) "" else " -g",
-            if ((options.unwind != null and options.unwind != .none) or target.result.os.tag == .windows) " -funwind-tables" else " -fno-unwind-tables",
+            if ((options.unwind != null and options.unwind != .none) or target.result.os.tag == .windows)
+                " -funwind-tables"
+            else
+                " -fno-unwind-tables",
             if (options.stack_check) " -fstack-check" else " -fno-stack-check",
             if (options.stack_protector) " -fstack-protector" else " -fno-stack-protector",
         });
@@ -410,7 +408,8 @@ pub fn build(b: *std.Build) !void {
     // binfmt_misc: that does not work inside unprivileged containers (e.g. act) and
     // conflicts with mono's MZ registration on some hosts.
     const wine_dumpbin = targetTarget == .windows and builtin.os.tag != .windows;
-    const run_symbol_enum_cmd: ?*std.Build.Step.Run = if (!hasDylibCache) configure: { // OpenGL is not directly available in the form of dynamic library on macOS >= 11.x
+    // OpenGL is not directly available in the form of dynamic library on macOS >= 11.x
+    const run_symbol_enum_cmd: ?*std.Build.Step.Run = if (!hasDylibCache) configure: {
         const run_symbol_enum = b.addSystemCommand(switch (targetTarget) {
             .windows => if (wine_dumpbin)
                 &.{ "wine", "bootstrap/tools/dumpbin.exe", "/exports" }
@@ -533,7 +532,8 @@ pub fn build(b: *std.Build) !void {
         // Emit .zig file with function stubs
         //
         {
-            const short_stubs_install = b.addInstallHeaderFile(short_stubs_run.captureStdOut(.{ .basename = "deshader.zig" }), "deshader/deshader.zig");
+            const short_stubs = short_stubs_run.captureStdOut(.{ .basename = "deshader.zig" });
+            const short_stubs_install = b.addInstallHeaderFile(short_stubs, "deshader/deshader.zig");
             short_stubs_install.step.dependOn(&short_stubs_run.step);
             // automatically create zig stubs when building the library
             deshader_lib_cmd.dependOn(&short_stubs_install.step);
@@ -658,7 +658,12 @@ pub fn build(b: *std.Build) !void {
 
         // Add all file names in the editor dist folder to `files`
         if (options.editor) {
-            const editor_files = try b.root.root_dir.handle.readFileAlloc(b.graph.io, editor_directory ++ "/required.txt", b.allocator, .limited(1024 * 1024));
+            const editor_files = try b.root.root_dir.handle.readFileAlloc(
+                b.graph.io,
+                editor_directory ++ "/required.txt",
+                b.allocator,
+                .limited(1024 * 1024),
+            );
             var editor_files_lines = std.mem.splitScalar(u8, editor_files, '\n');
             editor_files_lines.reset();
             while (editor_files_lines.next()) |line| {
@@ -1209,7 +1214,14 @@ fn linkVcpkgLibrary(compile: anytype, name: String, triplet: String, debug: bool
     }
 }
 
-fn installVcpkgLibrary(b: *std.Build, install_dir: std.Build.InstallDir, os: std.Target.Os.Tag, name: String, triplet: String, debug_lib: bool) !String {
+fn installVcpkgLibrary(
+    b: *std.Build,
+    install_dir: std.Build.InstallDir,
+    os: std.Target.Os.Tag,
+    name: String,
+    triplet: String,
+    debug_lib: bool,
+) !String {
     var name_parts = std.mem.splitScalar(u8, name, '.');
     const basename = name_parts.first();
     inline for (.{ "", "lib" }) |p| {

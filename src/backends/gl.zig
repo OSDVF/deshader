@@ -1,17 +1,10 @@
 // Copyright (C) 2025  Ondřej Sabela
 //
-// This program is free software: you can redistribute it and/or modify
-// it under the terms of the GNU General Public License as published by
-// the Free Software Foundation, either version 3 of the License, or
-// (at your option) any later version.
+// SPDX-License-Identifier: LicenseRef-MITNC-1.1
+// Rights-Reserved: TDM reserved under EU 2019/790 Art. 4(3), subject to LICENSE
 //
-// This program is distributed in the hope that it will be useful,
-// but WITHOUT ANY WARRANTY; without even the implied warranty of
-// MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
-// GNU General Public License for more details.
-//
-// You should have received a copy of the GNU General Public License
-// along with this program. If not, see <https://www.gnu.org/licenses/>.
+// This file is part of Deshader and is licensed under the
+// MIT + No Capture License (MITNC-1.1). See LICENSE.md for details.
 
 //! ## Instrumentation Runtime Backend for OpenGL
 //!
@@ -467,11 +460,26 @@ const Snapshot = struct {
                     switch (t) {
                         gl.TEXTURE => {
                             var level: gl.int = gl.FALSE;
-                            gl.GetFramebufferAttachmentParameteriv(gl.DRAW_FRAMEBUFFER, db, gl.FRAMEBUFFER_ATTACHMENT_TEXTURE_LEVEL, @ptrCast(&level));
+                            gl.GetFramebufferAttachmentParameteriv(
+                                gl.DRAW_FRAMEBUFFER,
+                                db,
+                                gl.FRAMEBUFFER_ATTACHMENT_TEXTURE_LEVEL,
+                                @ptrCast(&level),
+                            );
                             var face: gl.int = gl.FALSE;
-                            gl.GetFramebufferAttachmentParameteriv(gl.DRAW_FRAMEBUFFER, db, gl.FRAMEBUFFER_ATTACHMENT_TEXTURE_CUBE_MAP_FACE, @ptrCast(&face));
+                            gl.GetFramebufferAttachmentParameteriv(
+                                gl.DRAW_FRAMEBUFFER,
+                                db,
+                                gl.FRAMEBUFFER_ATTACHMENT_TEXTURE_CUBE_MAP_FACE,
+                                @ptrCast(&face),
+                            );
                             var layer: gl.int = gl.FALSE;
-                            gl.GetFramebufferAttachmentParameteriv(gl.DRAW_FRAMEBUFFER, db, gl.FRAMEBUFFER_ATTACHMENT_TEXTURE_LAYER, @ptrCast(&layer));
+                            gl.GetFramebufferAttachmentParameteriv(
+                                gl.DRAW_FRAMEBUFFER,
+                                db,
+                                gl.FRAMEBUFFER_ATTACHMENT_TEXTURE_LAYER,
+                                @ptrCast(&layer),
+                            );
                             var is_layered: gl.int = gl.FALSE;
                             gl.GetFramebufferAttachmentParameteriv(gl.DRAW_FRAMEBUFFER, db, gl.FRAMEBUFFER_ATTACHMENT_LAYERED, @ptrCast(&is_layered));
 
@@ -1823,7 +1831,12 @@ fn getFrambufferSize(fbo: gl.uint) [2]gl.int {
     );
 
     var attachment_object_type: gl.int = 0;
-    gl.GetFramebufferAttachmentParameteriv(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.FRAMEBUFFER_ATTACHMENT_OBJECT_TYPE, @ptrCast(&attachment_object_type));
+    gl.GetFramebufferAttachmentParameteriv(
+        gl.FRAMEBUFFER,
+        gl.COLOR_ATTACHMENT0,
+        gl.FRAMEBUFFER_ATTACHMENT_OBJECT_TYPE,
+        @ptrCast(&attachment_object_type),
+    );
 
     var result = [_]gl.int{ 0, 0 };
     if (attachment_object_type == gl.TEXTURE) {
@@ -2138,7 +2151,12 @@ pub export fn glDrawElementsInstanced(
 
     defer endFrame();
     if (beginFrame()) {
-        dispatchDebugDraw(instrumentDraw, .{ count, instanceCount }, gl.DrawElementsInstanced, .{ mode, count, _type, glPtr(indices), instanceCount });
+        dispatchDebugDraw(
+            instrumentDraw,
+            .{ count, instanceCount },
+            gl.DrawElementsInstanced,
+            .{ mode, count, _type, glPtr(indices), instanceCount },
+        );
     } else gl.DrawElementsInstanced(mode, count, _type, glPtr(indices), instanceCount);
 }
 
@@ -2219,7 +2237,12 @@ pub export fn glDrawRangeElementsBaseVertex(
 
     defer endFrame();
     if (beginFrame()) {
-        dispatchDebugDraw(instrumentDraw, .{ count, 1 }, gl.DrawRangeElementsBaseVertex, .{ mode, start, end, count, _type, glPtr(indices), basevertex });
+        dispatchDebugDraw(
+            instrumentDraw,
+            .{ count, 1 },
+            gl.DrawRangeElementsBaseVertex,
+            .{ mode, start, end, count, _type, glPtr(indices), basevertex },
+        );
     } else gl.DrawRangeElementsBaseVertex(mode, start, end, count, _type, glPtr(indices), basevertex);
 }
 
