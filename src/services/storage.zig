@@ -46,9 +46,23 @@ const storage = @This();
 ///     pub const Ref = enum { _ }; // or `usize` or ...
 ///     ref: Ref
 /// ```
-pub fn Storage(comptime Stored: type, comptime Nested: type, comptime Container: type) type {
+pub fn Storage(comptime config: struct { stored: type, nested: type, container: type }) type {
+    const Stored = config.stored;
+    const Nested = config.nested;
+    const Container = config.container;
     return struct {
         pub const Self = @This();
+        pub const ListOptions = struct {
+            recursive: bool = false,
+            physical: bool = false,
+            meta: bool = false,
+            nested_postfix: ?String = null,
+        };
+        pub const MakePathOptions = struct {
+            create_new: bool = false,
+            overwrite: bool = false,
+            create_as_dir: bool = false,
+        };
         pub const IsParted = Container != void;
         pub const StoredDir = Dir(Stored);
         pub const StoredTag = Tag(Stored);
@@ -122,11 +136,9 @@ pub fn Storage(comptime Stored: type, comptime Nested: type, comptime Container:
                 self: *const Self,
                 allocator: std.mem.Allocator,
                 locator: Self.Locator,
-                recursive: bool,
-                physical: bool,
-                meta: bool,
+                options: ListOptions,
             ) ![]CString {
-                return self.listLocator(allocator, locator, recursive, physical, meta, null);
+                return self.listLocator(allocator, locator, options);
             }
         };
 
@@ -165,7 +177,7 @@ pub fn Storage(comptime Stored: type, comptime Nested: type, comptime Container:
                         };
                     },
                     .tagged => |tagged| {
-                        return (try self.makePathRecursive(tagged, false, false, false)).content;
+                        return (try self.makePathRecursive(tagged, .{})).content;
                     },
                 }
             }
@@ -178,12 +190,9 @@ pub fn Storage(comptime Stored: type, comptime Nested: type, comptime Container:
                 self: *const Self,
                 allocator: std.mem.Allocator,
                 locator: Self.Locator,
-                recursive: bool,
-                physical: bool,
-                meta: bool,
-                nested_postfix: ?String,
+                options: ListOptions,
             ) ![]CString {
-                return self.listLocator(allocator, locator, recursive, physical, meta, nested_postfix);
+                return self.listLocator(allocator, locator, options);
             }
         };
 
@@ -243,12 +252,9 @@ pub fn Storage(comptime Stored: type, comptime Nested: type, comptime Container:
             self: *const @This(),
             allocator: std.mem.Allocator,
             path: String,
-            recursive: bool,
-            physical: bool,
-            meta: bool,
-            nested_postfix: ?String,
+            options: ListOptions,
         ) !std.ArrayListUnmanaged(CString) {
-            log.debug("Listing path {s} recursive:{}", .{ path, recursive });
+            log.debug("Listing path {s} recursive:{}", .{ path, options.recursive });
 
             // print tagged
             var buffer: [std.fs.max_path_bytes]u8 = undefined;
@@ -266,7 +272,7 @@ pub fn Storage(comptime Stored: type, comptime Nested: type, comptime Container:
             defer stack.deinit(allocator);
 
             // when no overwrite and create flags are set, we can safely assume that `self` won't be modified
-            const root = try @constCast(self).makePathRecursive(path, false, false, true);
+            const root = try @constCast(self).makePathRecursive(path, .{ .create_as_dir = true });
             //DFS print of directory tree
             try stack.append(allocator, .{ .content = root.content, .prev_len = 0 });
 
@@ -279,7 +285,7 @@ pub fn Storage(comptime Stored: type, comptime Nested: type, comptime Container:
                         return Error.DirectoryNotFound;
                     } else {
                         // list the untagged root
-                        _ = try n.parent.listNested(allocator, current_path.items, nested_postfix, true, meta, &result);
+                        _ = try n.parent.listNested(allocator, current_path.items, options.nested_postfix, true, options.meta, &result);
                     }
                 } else if (current.content == .Dir) {
                     const dir = current.content.Dir;
@@ -301,7 +307,7 @@ pub fn Storage(comptime Stored: type, comptime Nested: type, comptime Container:
                             &.{ current_path.items, file.value_ptr.name, if (Nested == void) "" else "/" },
                             0,
                         ));
-                        if (meta and Nested == void) {
+                        if (options.meta and Nested == void) {
                             for (std.meta.tags(MetaFile)) |m| {
                                 try result.append(allocator, try std.mem.concatWithSentinel(
                                     allocator,
@@ -311,14 +317,14 @@ pub fn Storage(comptime Stored: type, comptime Nested: type, comptime Container:
                                 ));
                             }
                         }
-                        if (Nested != void and recursive) {
+                        if (Nested != void and options.recursive) {
                             try stack.append(allocator, .{ .content = .{ .Tag = file.value_ptr }, .prev_len = current_path.items.len });
                         }
                     }
 
                     var subdirs = dir.dirs.iterator();
                     while (subdirs.next()) |subdir| {
-                        if (recursive) {
+                        if (options.recursive) {
                             try stack.append(allocator, .{ .content = .{ .Dir = subdir.value_ptr }, .prev_len = current_path.items.len });
                         } else {
                             // just print the directory
@@ -332,8 +338,8 @@ pub fn Storage(comptime Stored: type, comptime Nested: type, comptime Container:
                         }
                     }
 
-                    if (physical) {
-                        try dir.listPhysical(allocator, &result, current_path.items, recursive);
+                    if (options.physical) {
+                        try dir.listPhysical(allocator, &result, current_path.items, options.recursive);
                     }
                 } else if (current.content == .Tag) {
                     const tag = current.content.Tag;
@@ -345,9 +351,9 @@ pub fn Storage(comptime Stored: type, comptime Nested: type, comptime Container:
                     const has_untagged = try tag.target.listNested(
                         allocator,
                         current_path.items,
-                        nested_postfix,
-                        if (recursive) null else false,
-                        meta,
+                        options.nested_postfix,
+                        if (options.recursive) null else false,
+                        options.meta,
                         &result,
                     );
                     if (has_untagged) {
@@ -364,10 +370,7 @@ pub fn Storage(comptime Stored: type, comptime Nested: type, comptime Container:
             self: *const Self,
             allocator: std.mem.Allocator,
             locator: Self.Locator,
-            recursive: bool,
-            physical: bool,
-            meta: bool,
-            nested_postfix: ?String,
+            options: ListOptions,
         ) ![]CString {
             switch (locator.name) {
                 .tagged => |path| {
@@ -377,10 +380,7 @@ pub fn Storage(comptime Stored: type, comptime Nested: type, comptime Container:
                     var result = try self.listDir(
                         allocator,
                         if (Nested == void) path else locator.fullPath,
-                        recursive,
-                        physical,
-                        meta,
-                        nested_postfix,
+                        options,
                     );
                     if (path.len == 0 or std.mem.eql(u8, path, "/")) {
                         // add the virtual /untagged/ directory
@@ -389,7 +389,13 @@ pub fn Storage(comptime Stored: type, comptime Nested: type, comptime Container:
                     return try result.toOwnedSlice(allocator);
                 },
                 .untagged => |ref| {
-                    return self.listUntagged(allocator, ref.ref, meta, nested_postfix, if (Nested == void) false else locator.nested.isUntagged());
+                    return self.listUntagged(
+                        allocator,
+                        ref.ref,
+                        options.meta,
+                        options.nested_postfix,
+                        if (Nested == void) false else locator.nested.isUntagged(),
+                    );
                 },
             }
         }
@@ -493,7 +499,7 @@ pub fn Storage(comptime Stored: type, comptime Nested: type, comptime Container:
 
         /// Rename a directory or a tagged file
         pub fn renamePath(self: *Self, from: String, to: String) !DirOrStored.Content {
-            const existing = try self.makePathRecursive(from, false, false, false);
+            const existing = try self.makePathRecursive(from, .{});
             std.debug.assert(existing.is_new == false);
             const target_dirname = std.fs.path.dirnamePosix(to);
             const target_basename = std.fs.path.basenamePosix(to);
@@ -533,7 +539,7 @@ pub fn Storage(comptime Stored: type, comptime Nested: type, comptime Container:
                         const old: StoredDir.DirMap.KV = from_parent.dirs.fetchRemove(dir.Dir.name).?;
                         self.allocator.free(old.value.name);
 
-                        const target_parent = try self.makePathRecursive(target_dirname orelse "", true, false, true);
+                        const target_parent = try self.makePathRecursive(target_dirname orelse "", .{ .create_new = true, .create_as_dir = true });
                         const target_dupe = try self.allocator.dupe(u8, target_basename);
                         const new = try target_parent.content.Dir.dirs.getOrPut(self.allocator, target_dupe);
                         new.value_ptr.* = old.value;
@@ -573,7 +579,7 @@ pub fn Storage(comptime Stored: type, comptime Nested: type, comptime Container:
                 return Error.TagExists;
             };
 
-            var target = try self.makePathRecursive(path, true, if_exists != .Error, false);
+            var target = try self.makePathRecursive(path, .{ .create_new = true, .overwrite = if_exists != .Error });
 
             if (target.content == .Dir) {
                 log.err("Tried to put tag {s} to {x} but the path is a directory", .{ path, getRef(stored) });
@@ -594,7 +600,7 @@ pub fn Storage(comptime Stored: type, comptime Nested: type, comptime Container:
         }
 
         pub fn mkdir(self: *@This(), path: String) !*Dir(Stored) {
-            return (try self.makePathRecursive(path, true, false, true)).content.Dir;
+            return (try self.makePathRecursive(path, .{ .create_new = true, .create_as_dir = true })).content.Dir;
         }
 
         /// Returns the pointer to the created untagged resource, with UNDEFINED content
@@ -633,7 +639,7 @@ pub fn Storage(comptime Stored: type, comptime Nested: type, comptime Container:
         /// `recursive` => if the path points to a directory, remove the contents recursively.
         /// Does not erase tag content from the untagged storage.
         pub fn untag(self: *Self, path: String, recursive: bool) (std.mem.Allocator.Error || Error)!void {
-            const ptr = try self.makePathRecursive(path, false, false, false); // also checks for existence
+            const ptr = try self.makePathRecursive(path, .{}); // also checks for existence
             if (Nested != void and ptr.content == .Nested) {
                 (ptr.content.Nested.nested orelse {
                     protectedError(path);
@@ -737,7 +743,7 @@ pub fn Storage(comptime Stored: type, comptime Nested: type, comptime Container:
                     };
                 },
                 .tagged => |path| {
-                    const ptr = try self.makePathRecursive(path, false, false, false);
+                    const ptr = try self.makePathRecursive(path, .{});
                     if (ptr.content == .Dir) {
                         const dir = ptr.content.Dir;
                         return StatPayload{
@@ -815,7 +821,7 @@ pub fn Storage(comptime Stored: type, comptime Nested: type, comptime Container:
             if (Stored == void) {
                 @compileError("This storage stores void");
             }
-            const ptr = try self.makePathRecursive(path, false, false, false);
+            const ptr = try self.makePathRecursive(path, .{});
             switch (ptr.content) {
                 .Tag => |tag| return tag.target,
                 else => return Error.DirExists,
@@ -823,7 +829,7 @@ pub fn Storage(comptime Stored: type, comptime Nested: type, comptime Container:
         }
 
         pub fn getDirByPath(self: *@This(), path: String) !*Dir(Stored) {
-            const ptr = try self.makePathRecursive(path, false, false, false);
+            const ptr = try self.makePathRecursive(path, .{});
             switch (ptr.content) {
                 .Dir => |dir| return dir,
                 else => return Error.TagExists,
@@ -832,7 +838,7 @@ pub fn Storage(comptime Stored: type, comptime Nested: type, comptime Container:
 
         pub fn removeDir(self: *@This(), path: String) !void {
             // TODO really needed to create the path?
-            const ptr = try self.makePathRecursive(path, false, false, false);
+            const ptr = try self.makePathRecursive(path, .{});
             if (ptr.content == .Dir) {
                 ptr.content.Dir.deinit();
             } else {
@@ -849,10 +855,11 @@ pub fn Storage(comptime Stored: type, comptime Nested: type, comptime Container:
         pub fn makePathRecursive(
             self: *@This(),
             path: String,
-            create_new: bool,
-            overwrite: bool,
-            create_as_dir: bool,
+            options: MakePathOptions,
         ) (std.mem.Allocator.Error || Error)!DirOrStored {
+            const create_new = options.create_new;
+            const overwrite = options.overwrite;
+            const create_as_dir = options.create_as_dir;
             var path_iterator = std.mem.splitScalar(u8, if (path.len > 0 and path[0] == '/') path[1..] else path, '/');
             var root: String = "";
             var current_dir_entry: Dir(Stored).DirMap.Entry = .{ .value_ptr = &self.tagged_root, .key_ptr = &root };
@@ -867,9 +874,7 @@ pub fn Storage(comptime Stored: type, comptime Nested: type, comptime Container:
                             return self.makePathEntry(
                                 .{ .dir = current_dir_entry.value_ptr, .subpath = next_path_part },
                                 path_part,
-                                create_new,
-                                overwrite,
-                                create_as_dir,
+                                .{ .create = create_new, .overwrite = overwrite, .create_as_dir = create_as_dir },
                             );
                         } else if (create_new) { // create recursive directory structure
                             log.debug(
@@ -885,9 +890,7 @@ pub fn Storage(comptime Stored: type, comptime Nested: type, comptime Container:
                         return self.makePathEntry(
                             if (Nested != void) .{ .dir = current_dir_entry.value_ptr, .subpath = "" } else current_dir_entry.value_ptr,
                             path_part,
-                            create_new,
-                            overwrite,
-                            create_as_dir,
+                            .{ .create = create_new, .overwrite = overwrite, .create_as_dir = create_as_dir },
                         );
                     }
                 }
@@ -905,10 +908,11 @@ pub fn Storage(comptime Stored: type, comptime Nested: type, comptime Container:
             self: *@This(),
             in_dir: if (Nested != void) struct { dir: *Dir(Stored), subpath: String } else *Dir(Stored),
             name: String,
-            create: bool,
-            overwrite: bool,
-            create_as_dir: bool,
+            options: struct { create: bool, overwrite: bool, create_as_dir: bool },
         ) (std.mem.Allocator.Error || Error)!DirOrStored {
+            const create = options.create;
+            const overwrite = options.overwrite;
+            const create_as_dir = options.create_as_dir;
             const dir = if (Nested != void) in_dir.dir else in_dir;
             if (name.len == 0 and (Nested == void or in_dir.subpath.len == 0)) { //root
                 return .{

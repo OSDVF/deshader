@@ -31,7 +31,7 @@ pub const Step = struct {
             const state = stage.state orelse continue;
             if (instruments.Step.controls(&state.channels)) |controls| {
                 if (controls.desired_step) |desired_step| {
-                    setUniforms(stage, desired_step, controls.desired_bp);
+                    setUniforms(stage, .{ .desired_step = desired_step, .desired_bp = controls.desired_bp });
                 }
             }
         };
@@ -46,7 +46,7 @@ pub const Step = struct {
             if (stage.selected)
                 if (stage.state) |state| if (instruments.Step.controls(&state.channels)) |controls| if (controls.desired_step) |_|
                     if (instruments.Step.responses(&p.state.?.channels)) |responses| if (responses.reached) |_|
-                        setUniforms(stage, std.math.maxInt(u32), std.math.maxInt(u32));
+                        setUniforms(stage, .{ .desired_step = std.math.maxInt(u32), .desired_bp = std.math.maxInt(u32) });
     }
 
     pub fn onResult(
@@ -141,7 +141,9 @@ pub const Step = struct {
             };
     }
 
-    fn setUniforms(stage: *frontend.Shader.Stage, desired_step: u32, desired_bp: u32) void {
+    fn setUniforms(stage: *frontend.Shader.Stage, options: struct { desired_step: u32, desired_bp: u32 }) void {
+        const desired_step = options.desired_step;
+        const desired_bp = options.desired_bp;
         const program = stage.program.?;
         const step_selector_ref = gl.GetUniformLocation(program.ref.cast(gl.uint), instruments.Step.desiredStep(stage.stage));
         if (step_selector_ref >= 0) {

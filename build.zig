@@ -26,7 +26,7 @@ const hasDylibCache = builtin.target.os.isAtLeast(.macos, .{ .major = 11, .minor
 // SAFETY: assigned when created
 var dependencies_step: Dependencies = undefined;
 // SAFETY: assigned very early in build()
-var options: Options = undefined;
+var build_options: Options = undefined;
 
 pub fn build(b: *std.Build) !void {
     var target = b.standardTargetOptions(.{});
@@ -81,7 +81,7 @@ pub fn build(b: *std.Build) !void {
     const otype = b.option(Options.OutputType, "otype", "Compiler output type. Use None for check for errors only.") orelse
         b.option(Options.OutputType, "type", "Alias of otype") orelse .Default;
 
-    options = Options{
+    build_options = Options{
         .custom_library = b.option([]const String, "customLibrary", "Names of additional libraries to intercept"),
         .editor = b.option(bool, "editor", "Include VSCode editor in Deshader Launcher (default yes)") orelse true,
         .force_host_libs = b.option(
@@ -157,28 +157,28 @@ pub fn build(b: *std.Build) !void {
     };
 
     // Deshader library
-    if (options.output == .c) {
+    if (build_options.output == .c) {
         target.result.ofmt = .c;
         target.query.ofmt = .c;
     }
 
     const deshader_module = b.addModule("deshader", .{
-        .error_tracing = options.traces,
+        .error_tracing = build_options.traces,
         .link_libc = true,
         .optimize = optimize,
         .root_source_file = b.path("src/main.zig"),
         .target = target,
-        .strip = options.strip,
-        .unwind_tables = options.unwind,
-        .sanitize_c = options.sanitize,
-        .stack_check = options.stack_check,
-        .valgrind = options.valgrind,
+        .strip = build_options.strip,
+        .unwind_tables = build_options.unwind,
+        .sanitize_c = build_options.sanitize,
+        .stack_check = build_options.stack_check,
+        .valgrind = build_options.valgrind,
     });
 
     const deshader_lib = b.addLibrary(.{
         .name = "deshader",
         .root_module = deshader_module,
-        .linkage = options.linkage,
+        .linkage = build_options.linkage,
     });
     deshader_lib.use_llvm = option_llvm;
     const deshader_lib_name = try std.mem.concat(
@@ -191,7 +191,7 @@ pub fn build(b: *std.Build) !void {
     deshader_module.addLibraryPath(.{ .cwd_relative = host_libs_location });
     const system_framwork_path = std.Build.LazyPath{ .cwd_relative = "/System/Library/Frameworks/" };
     const framework_path = std.Build.LazyPath{ .cwd_relative = if (targetTarget == .macos)
-        options.sdk orelse b.pathJoin(
+        build_options.sdk orelse b.pathJoin(
             &.{ std.mem.trim(u8, b.run(&.{ "xcrun", "--sdk", "macosx", "--show-sdk-path" }), "\n \t"), system_framwork_path.cwd_relative },
         )
     else
@@ -213,7 +213,7 @@ pub fn build(b: *std.Build) !void {
         else => {},
     }
 
-    if (!options.lib_assert) {
+    if (!build_options.lib_assert) {
         deshader_module.addCMacro("NDEBUG", "");
     }
     // translate zig flags to cflags and cxxflags (will be used when building VCPKG dependencies)
@@ -225,19 +225,19 @@ pub fn build(b: *std.Build) !void {
         const old = env.get(flags);
         const new_flags = try std.mem.concat(b.allocator, u8, &.{
             if (old) |o| o else "",
-            if (options.lib_assert) "" else " -DNDEBUG",
-            if (options.strip) "" else " -g",
-            if ((options.unwind != null and options.unwind != .none) or target.result.os.tag == .windows)
+            if (build_options.lib_assert) "" else " -DNDEBUG",
+            if (build_options.strip) "" else " -g",
+            if ((build_options.unwind != null and build_options.unwind != .none) or target.result.os.tag == .windows)
                 " -funwind-tables"
             else
                 " -fno-unwind-tables",
-            if (options.stack_check) " -fstack-check" else " -fno-stack-check",
-            if (options.stack_protector) " -fstack-protector" else " -fno-stack-protector",
+            if (build_options.stack_check) " -fstack-check" else " -fno-stack-check",
+            if (build_options.stack_protector) " -fstack-protector" else " -fno-stack-protector",
         });
         defer b.allocator.free(new_flags);
         try env.put(flags, new_flags);
     }
-    if (options.sdk) |sdk| {
+    if (build_options.sdk) |sdk| {
         try env.put("MACOSSDK", sdk);
     }
     const targetTriplet = try std.mem.join(
@@ -245,9 +245,9 @@ pub fn build(b: *std.Build) !void {
         "-",
         &.{ @tagName(target.result.cpu.arch), @tagName(targetTarget), @tagName(target.result.abi) },
     );
-    try env.put("ZIG_LIB_LINKAGE", @tagName(options.lib_linkage));
+    try env.put("ZIG_LIB_LINKAGE", @tagName(build_options.lib_linkage));
     try env.put("ZIG_PATH", b.graph.zig_exe);
-    try env.put("ZIG_OPTIMIZE", if (options.lib_debug) "debug" else "release");
+    try env.put("ZIG_OPTIMIZE", if (build_options.lib_debug) "debug" else "release");
     try env.put("ZIG_TARGET", targetTriplet);
     try env.put("ZIG_ARCH", arch.archToVcpkg(target.result.cpu.arch));
     try env.put("ZIG_OSX_ARCH", arch.archToOSXArch(target.result.cpu.arch));
@@ -259,13 +259,13 @@ pub fn build(b: *std.Build) !void {
     });
 
     dependencies_step = try Dependencies.init(b, "dependencies", target.result, env);
-    if (options.dependencies) try dependencies_step.vcpkg(options.triplet);
+    if (build_options.dependencies) try dependencies_step.vcpkg(build_options.triplet);
 
     deshader_module.addIncludePath(b.path("src/declarations"));
-    if (options.include) |includeDir| {
+    if (build_options.include) |includeDir| {
         deshader_module.addIncludePath(b.path(includeDir));
     }
-    if (options.lib_dir) |libDir| {
+    if (build_options.lib_dir) |libDir| {
         deshader_module.addLibraryPath(b.path(libDir));
     }
 
@@ -358,11 +358,11 @@ pub fn build(b: *std.Build) !void {
     deshader_options.addOption(?String, "glAddLoader", optionGLAdditionalLoader);
     deshader_options.addOption(?String, "vkAddDeviceLoader", optionvkAddDeviceLoader);
     deshader_options.addOption(?String, "vkAddInstanceLoader", optionvkAddInstanceLoader);
-    deshader_options.addOption(bool, "logInterception", options.log_intercept);
+    deshader_options.addOption(bool, "logInterception", build_options.log_intercept);
     deshader_options.addOption(String, "deshaderLibName", deshader_lib_name);
-    deshader_options.addOption(Options.Level, "log_level", options.log_level);
-    deshader_options.addOption(Options.OutputType, "otype", options.output);
-    deshader_options.addOption(?u32, "memory_safety", options.memory_safety);
+    deshader_options.addOption(Options.Level, "log_level", build_options.log_level);
+    deshader_options.addOption(Options.OutputType, "otype", build_options.output);
+    deshader_options.addOption(?u32, "memory_safety", build_options.memory_safety);
     const version = resolve: {
         const version_result = try std.process.run(
             b.allocator,
@@ -432,9 +432,12 @@ pub fn build(b: *std.Build) !void {
         }
         for (GlLibNames) |libName| {
             if (try PositronSdk.fileWithPrefixExists(b.allocator, b.graph.io, host_libs_location, libName)) |real_name| {
-                run_symbol_enum.addArg(try hostToTargetPath(b.allocator, b.graph.io, targetTarget, real_name, host_libs_location));
+                run_symbol_enum.addArg(try hostToTargetPath(b.allocator, b.graph.io, targetTarget, .{
+                    .path = real_name,
+                    .target_sysroot_in_host = host_libs_location,
+                }));
             } else {
-                if (options.ignore_missing) {
+                if (build_options.ignore_missing) {
                     log.warn("Missing library {s}", .{libName});
                 } else {
                     log.err("Missing library {s}", .{libName});
@@ -444,9 +447,12 @@ pub fn build(b: *std.Build) !void {
         }
         if (!use_darling) {
             if (try PositronSdk.fileWithPrefixExists(b.allocator, b.graph.io, host_libs_location, VulkanLibName)) |real_name| {
-                run_symbol_enum.addArg(try hostToTargetPath(b.allocator, b.graph.io, targetTarget, real_name, host_libs_location));
+                run_symbol_enum.addArg(try hostToTargetPath(b.allocator, b.graph.io, targetTarget, .{
+                    .path = real_name,
+                    .target_sysroot_in_host = host_libs_location,
+                }));
             } else {
-                if (options.ignore_missing) {
+                if (build_options.ignore_missing) {
                     log.warn("Missing library {s}", .{VulkanLibName});
                 } else {
                     log.err("Missing library {s}", .{VulkanLibName});
@@ -464,17 +470,20 @@ pub fn build(b: *std.Build) !void {
     var allLibraries = std.ArrayList([]const u8).empty;
     try allLibraries.appendSlice(b.allocator, GlLibNames);
     try allLibraries.append(b.allocator, VulkanLibName);
-    if (options.custom_library != null) {
+    if (build_options.custom_library != null) {
         if (run_symbol_enum_cmd) |cmd| {
-            cmd.addArgs(options.custom_library.?);
+            cmd.addArgs(build_options.custom_library.?);
         }
-        try allLibraries.appendSlice(b.allocator, options.custom_library.?);
+        try allLibraries.appendSlice(b.allocator, build_options.custom_library.?);
     }
     // Parse symbol enumerator output
     const gl_procs = ListGlProcs.addListGlProcs(b, if (builtin.target.os.tag == .macos)
         b.path("libs/mac-fallback.txt")
     else
-        run_symbol_enum_cmd.?.captureStdOut(.{}), targetTarget, allLibraries.items, GlSymbolPrefixes);
+        run_symbol_enum_cmd.?.captureStdOut(.{}), targetTarget, .{
+        .lib_names = allLibraries.items,
+        .symbol_prefixes = GlSymbolPrefixes,
+    });
     const transitive_exports = b.createModule(.{ .root_source_file = gl_procs });
     deshader_module.addImport("transitive_exports", transitive_exports);
 
@@ -594,7 +603,7 @@ pub fn build(b: *std.Build) !void {
         .install_subdir = "",
     });
     const deshader_docs = b.step("docs", "Generate API documentation");
-    const replaced_index = ReplaceIcon.addReplaceIcon(b, docs_path, b.path("guide/icon-wide.svg"));
+    const replaced_index = ReplaceIcon.addReplaceIcon(b, .{ .docs = docs_path, .icon_svg = b.path("guide/icon-wide.svg") });
     const replaced_copy = b.addInstallFileWithDir(
         replaced_index,
         .{ .custom = "docs" },
@@ -614,16 +623,16 @@ pub fn build(b: *std.Build) !void {
             .optimize = optimize,
             .target = target,
         }),
-        .linkage = options.linkage,
+        .linkage = build_options.linkage,
     });
-    launcher_exe.use_llvm = options.llvm;
-    launcher_exe.root_module.error_tracing = options.traces;
-    launcher_exe.root_module.strip = options.strip;
-    launcher_exe.root_module.unwind_tables = options.unwind;
-    launcher_exe.root_module.sanitize_c = options.sanitize;
-    launcher_exe.root_module.stack_check = options.stack_check;
-    launcher_exe.root_module.stack_protector = options.stack_protector;
-    launcher_exe.root_module.valgrind = options.valgrind;
+    launcher_exe.use_llvm = build_options.llvm;
+    launcher_exe.root_module.error_tracing = build_options.traces;
+    launcher_exe.root_module.strip = build_options.strip;
+    launcher_exe.root_module.unwind_tables = build_options.unwind;
+    launcher_exe.root_module.sanitize_c = build_options.sanitize;
+    launcher_exe.root_module.stack_check = build_options.stack_check;
+    launcher_exe.root_module.stack_protector = build_options.stack_protector;
+    launcher_exe.root_module.valgrind = build_options.valgrind;
     launcher_exe.each_lib_rpath = false;
     launcher_exe.root_module.addImport("common", common);
 
@@ -633,7 +642,7 @@ pub fn build(b: *std.Build) !void {
     const launcher_install = b.addInstallArtifact(launcher_exe, .{});
     {
         const launcher_cmd = b.step("launcher", "Build Deshader Launcher - a utility to run any application with Deshader");
-        if (options.output == .None) {
+        if (build_options.output == .None) {
             launcher_cmd.dependOn(&launcher_exe.step);
         } else {
             launcher_cmd.dependOn(&launcher_install.step);
@@ -642,14 +651,14 @@ pub fn build(b: *std.Build) !void {
 
     const launcher_options = b.addOptions();
     launcher_options.addOption(String, "deshaderLibName", deshader_lib_name);
-    launcher_options.addOption(?u32, "memory_safety", options.memory_safety);
+    launcher_options.addOption(?u32, "memory_safety", build_options.memory_safety);
     launcher_options.addOption(String, "deshaderRelativeRoot", if (targetTarget == .windows) "." else "../lib");
 
     // Editor
     {
         const editor_directory = "editor";
         const editor_dir_absolute = try b.root.joinString(b.allocator, editor_directory);
-        if (options.editor) {
+        if (build_options.editor) {
             launcher_exe.step.dependOn(dependencies_step.step);
         }
 
@@ -657,7 +666,7 @@ pub fn build(b: *std.Build) !void {
         defer files.deinit(b.allocator);
 
         // Add all file names in the editor dist folder to `files`
-        if (options.editor) {
+        if (build_options.editor) {
             const editor_files = try b.root.root_dir.handle.readFileAlloc(
                 b.graph.io,
                 editor_directory ++ "/required.txt",
@@ -671,7 +680,7 @@ pub fn build(b: *std.Build) !void {
                 try files.append(b.allocator, path);
                 if (optimize != .debug) {
                     // In debug mode files are served from physical filesystem so one does not need to recompile Deshader each time
-                    try embedCompressedFile(launcher_exe, if (options.editor) dependencies_step.step else null, path);
+                    try embedCompressedFile(launcher_exe, if (build_options.editor) dependencies_step.step else null, path);
                 }
             }
         }
@@ -681,7 +690,7 @@ pub fn build(b: *std.Build) !void {
         launcher_options.addOption([]const String, "files", files.items);
         launcher_options.addOption(String, "editor_dir", editor_directory);
         launcher_options.addOption(String, "editor_dir_absolute", editor_dir_absolute);
-        launcher_options.addOption(bool, "editor", options.editor);
+        launcher_options.addOption(bool, "editor", build_options.editor);
     }
     launcher_exe.root_module.addOptions("options", launcher_options);
     launcher_exe.root_module.addCMacro("_GNU_SOURCE", ""); // To access dlinfo
@@ -704,13 +713,13 @@ pub fn build(b: *std.Build) !void {
         const nfd_dependency = b.dependency("nativefiledialog_extended", .{
             .target = target,
             .optimize = optimize,
-            .pie = options.linkage == .dynamic,
+            .pie = build_options.linkage == .dynamic,
             .linkage = .static,
-            .strip = options.strip,
+            .strip = build_options.strip,
         });
         const nfd = nfd_dependency.artifact("nfd");
 
-        if (options.force_host_libs) {
+        if (build_options.force_host_libs) {
             var arena = std.heap.ArenaAllocator.init(b.allocator);
             defer arena.deinit();
 
@@ -742,21 +751,21 @@ pub fn build(b: *std.Build) !void {
         launcher_exe.root_module.addImport("c_launcher", c_launcher.mod);
 
         // GLSLang
-        if (options.system_glslang) {
+        if (build_options.system_glslang) {
             inline for (.{ "glslang", "glslang-default-resource-limits", "MachineIndependent", "GenericCodeGen" }) |l| {
                 const lib_name = if (targetTarget == .windows) if (b.graph.release_mode == .off) l ++ "d" else l else l;
-                options.system_glslang = options.system_glslang and try PositronSdk.systemHasLib(
+                build_options.system_glslang = build_options.system_glslang and try PositronSdk.systemHasLib(
                     deshader_module,
                     &.{host_libs_location},
                     lib_name,
                 );
 
-                if (options.system_glslang) {
+                if (build_options.system_glslang) {
                     deshader_module.linkSystemLibrary(lib_name, .{ .preferred_link_mode = .dynamic });
                 }
             }
         }
-        if (!options.system_glslang) {
+        if (!build_options.system_glslang) {
             glslang_dependency = b.dependency("glslang", .{
                 .target = target,
                 .optimize = optimize,
@@ -774,11 +783,11 @@ pub fn build(b: *std.Build) !void {
         deshader_module.addImport("c_glslang", c_glslang.mod);
 
         // GLFW
-        options.system_glfw = options.system_glfw and try PositronSdk.systemHasLib(deshader_module, &.{host_libs_location}, "glfw3");
+        build_options.system_glfw = build_options.system_glfw and try PositronSdk.systemHasLib(deshader_module, &.{host_libs_location}, "glfw3");
     }
 
-    if (options.editor) {
-        if (options.dependencies) try dependencies_step.editor(); //TODO do not always do everything
+    if (build_options.editor) {
+        if (build_options.dependencies) try dependencies_step.editor(); //TODO do not always do everything
         launcher_exe.root_module.link_libcpp = true;
     }
 
@@ -791,13 +800,13 @@ pub fn build(b: *std.Build) !void {
         .target = target,
         .optimize = optimize,
         .libs = @as([]const String, &.{host_libs_location}),
-        .static = options.linkage == .static,
+        .static = build_options.linkage == .static,
     });
     const positron_no_wv_dep = b.dependencyFromBuildZig(PositronSdk, .{
         .target = target,
         .optimize = optimize,
         .libs = @as([]const String, &.{host_libs_location}),
-        .static = options.linkage == .static,
+        .static = build_options.linkage == .static,
         .link_webview = false,
     });
     const positron_wv = positron_wv_dep.module("positron");
@@ -809,7 +818,7 @@ pub fn build(b: *std.Build) !void {
     launcher_exe.step.dependOn(dependencies_step.step);
 
     try setOutputFormat(deshader_lib, deshader_lib_cmd);
-    if (options.output != .None) {
+    if (build_options.output != .None) {
         const deshader_install = b.addInstallArtifact(deshader_lib, .{});
         deshader_lib_cmd.dependOn(&deshader_install.step);
     }
@@ -848,7 +857,7 @@ pub fn build(b: *std.Build) !void {
             "exampleNames",
             &.{ sub_examples.quad, sub_examples.linked, sub_examples.linked_cpp, sub_examples.debug_commands, sub_examples.quad_cpp },
         );
-        example_bootstraper.use_llvm = options.llvm;
+        example_bootstraper.use_llvm = build_options.llvm;
         example_bootstraper.root_module.addOptions("options", example_options);
         example_bootstraper.step.dependOn(header_gen_cmd);
 
@@ -885,7 +894,7 @@ pub fn build(b: *std.Build) !void {
                 "examples/" ++ sub_examples.quad ++ ".zig",
                 exampleModules ++ .{.{ .name = "zig_glfw", .module = glfw_module }},
             );
-            try addVcpkgInstalledPaths(b, glfw_module, options.triplet, options.lib_debug);
+            try addVcpkgInstalledPaths(b, glfw_module, build_options.triplet, build_options.lib_debug);
             example_quad.root_module.link_libc = true;
 
             const example_sdf = try createSubExample(
@@ -903,7 +912,7 @@ pub fn build(b: *std.Build) !void {
                 "examples/" ++ sub_examples.linked ++ ".zig",
                 exampleModules,
             );
-            if (options.output != .None) example_linked.root_module.linkLibrary(deshader_lib);
+            if (build_options.output != .None) example_linked.root_module.linkLibrary(deshader_lib);
 
             // Quad in C++
             const example_quad_cpp = try createSubExample(
@@ -914,7 +923,10 @@ pub fn build(b: *std.Build) !void {
             );
             example_quad_cpp.root_module.addIncludePath(.{ .relative = .{ .base = .install_include } });
             example_quad_cpp.root_module.link_libcpp = true;
-            try linkGlew(example_quad_cpp, options.system_glew, options.triplet, options.lib_debug);
+            try linkGlew(example_quad_cpp, build_options.triplet, .{
+                .prefer_system = build_options.system_glew,
+                .debug_lib = build_options.lib_debug,
+            });
 
             // Embed shaders into the executable
             if (targetTarget == .windows) {
@@ -951,7 +963,7 @@ pub fn build(b: *std.Build) !void {
             // Linking Deshader with C++ code
             const example_linked_cpp = try createSubExample(example_bootstraper, sub_examples.linked_cpp, "examples/linked.cpp", .{});
             example_linked_cpp.root_module.addIncludePath(.{ .relative = .{ .base = .install_include } });
-            if (options.output != .None) {
+            if (build_options.output != .None) {
                 example_linked_cpp.root_module.linkSystemLibrary("deshader", .{});
                 example_linked_cpp.root_module.addLibraryPath(.{ .relative = .{ .base = .install_lib } }); //implib or .so
                 example_linked_cpp.step.dependOn(deshader_lib_cmd);
@@ -973,24 +985,30 @@ pub fn build(b: *std.Build) !void {
             example_debug_commands.root_module.link_libcpp = true;
             example_debug_commands.root_module.addFrameworkPath(framework_path);
             example_debug_commands.root_module.addFrameworkPath(system_framwork_path);
-            try linkGlew(example_debug_commands, options.system_glew, options.triplet, options.lib_debug);
+            try linkGlew(example_debug_commands, build_options.triplet, .{
+                .prefer_system = build_options.system_glew,
+                .debug_lib = build_options.lib_debug,
+            });
 
-            const system_libs_available = options.system_glfw;
+            const system_libs_available = build_options.system_glfw;
             if (system_libs_available) {
                 log.info("All required libraries are supplied by system, skipping installing vcpkg dependencies", .{});
             }
 
             inline for (.{ example_quad, example_sdf, example_quad_cpp, example_debug_commands }) |example| {
-                if (options.system_glfw)
+                if (build_options.system_glfw)
                     example.root_module.linkSystemLibrary("glfw3", .{})
                 else {
                     example.step.dependOn(dependencies_step.step);
-                    try linkVcpkgLibrary(example, "glfw3", options.triplet, options.lib_debug);
-                    _ = try installVcpkgLibrary(b, .bin, targetTarget, "glfw3", options.triplet, options.lib_debug);
+                    try linkVcpkgLibrary(example, build_options.lib_debug, .{ .name = "glfw3", .triplet = build_options.triplet });
+                    _ = try installVcpkgLibrary(b, .bin, targetTarget, build_options.lib_debug, .{
+                        .name = "glfw3",
+                        .triplet = build_options.triplet,
+                    });
                 }
 
                 if (!system_libs_available) {
-                    try addVcpkgInstalledPaths(b, example, options.triplet, options.lib_debug);
+                    try addVcpkgInstalledPaths(b, example, build_options.triplet, build_options.lib_debug);
                 }
 
                 switch (targetTarget) {
@@ -1023,7 +1041,7 @@ pub fn build(b: *std.Build) !void {
         examples_run.addArtifactArg(example_bootstraper);
         examples_run_cmd.dependOn(&examples_run.step);
         const example_bootstraper_install = b.addInstallArtifact(example_bootstraper, .{});
-        if (options.output == .None) {
+        if (build_options.output == .None) {
             examples_cmd.dependOn(&example_bootstraper.step);
             examples_run.step.dependOn(&example_bootstraper.step);
         } else {
@@ -1082,19 +1100,19 @@ pub fn createSubExample(compile: *std.Build.Step.Compile, comptime name: String,
         .root_module = b.createModule(.{
             .root_source_file = if (is_zig) b.path(path) else null,
             .optimize = compile.root_module.optimize orelse .safe,
-            .strip = options.strip,
-            .sanitize_c = options.sanitize,
-            .stack_check = options.stack_check,
-            .stack_protector = options.stack_protector,
+            .strip = build_options.strip,
+            .sanitize_c = build_options.sanitize,
+            .stack_check = build_options.stack_check,
+            .stack_protector = build_options.stack_protector,
             .target = step.owner.resolveTargetQuery(std.Target.Query.fromTarget(&sub_target)),
-            .unwind_tables = options.unwind,
-            .valgrind = options.valgrind,
+            .unwind_tables = build_options.unwind,
+            .valgrind = build_options.valgrind,
         }),
     });
     if (is_zig) {
-        subExe.root_module.error_tracing = options.traces;
+        subExe.root_module.error_tracing = build_options.traces;
     }
-    subExe.use_llvm = options.llvm;
+    subExe.use_llvm = build_options.llvm;
     if (!is_zig) {
         subExe.root_module.addCSourceFile(.{
             .file = b.path(path),
@@ -1102,7 +1120,7 @@ pub fn createSubExample(compile: *std.Build.Step.Compile, comptime name: String,
     }
     var arena = std.heap.ArenaAllocator.init(b.allocator);
     defer arena.deinit();
-    const native_target = if (options.force_host_libs)
+    const native_target = if (build_options.force_host_libs)
         builtin.target
     else
         compile.rootModuleTarget();
@@ -1122,7 +1140,7 @@ pub fn createSubExample(compile: *std.Build.Step.Compile, comptime name: String,
         subExe.root_module.linkSystemLibrary("opengl32", .{});
     }
     const examples_dirname = "deshader-examples";
-    if (options.output == .None) {
+    if (build_options.output == .None) {
         step.dependOn(&subExe.step);
     } else {
         const sep = std.fs.path.sep_str;
@@ -1158,7 +1176,13 @@ fn addVcpkgInstalledPaths(b: *std.Build, c: anytype, triplet: String, debug_lib:
 }
 
 /// Must be called at the end of configure phase, because it could dispatch vcpkg installation
-fn linkVcpkgLibraryStatus(compile: anytype, name: String, triplet: String, debug: bool) !bool {
+fn linkVcpkgLibraryStatus(
+    compile: anytype,
+    debug: bool,
+    options: struct { name: String, triplet: String },
+) !bool {
+    const name = options.name;
+    const triplet = options.triplet;
     const b = if (@hasField(@TypeOf(compile.*), "step")) compile.step.owner else compile.owner;
     const target = if (@hasDecl(@TypeOf(compile.*), "rootModuleTarget")) compile.rootModuleTarget() else if (compile.resolved_target) |r|
         r.result
@@ -1207,8 +1231,9 @@ fn linkVcpkgLibraryStatus(compile: anytype, name: String, triplet: String, debug
     return false;
 }
 
-fn linkVcpkgLibrary(compile: anytype, name: String, triplet: String, debug: bool) !void {
-    if (!try linkVcpkgLibraryStatus(compile, name, triplet, debug)) {
+fn linkVcpkgLibrary(compile: anytype, debug: bool, options: struct { name: String, triplet: String }) !void {
+    const name = options.name;
+    if (!try linkVcpkgLibraryStatus(compile, debug, .{ .name = options.name, .triplet = options.triplet })) {
         if (@hasField(@TypeOf(compile.*), "root_module")) compile.root_module.linkSystemLibrary(name, .{}) else compile.linkSystemLibrary(name, .{});
         log.warn("Could not link {s} from VCPKG but maybe it is in system.", .{name});
     }
@@ -1218,10 +1243,11 @@ fn installVcpkgLibrary(
     b: *std.Build,
     install_dir: std.Build.InstallDir,
     os: std.Target.Os.Tag,
-    name: String,
-    triplet: String,
     debug_lib: bool,
+    options: struct { name: String, triplet: String },
 ) !String {
+    const name = options.name;
+    const triplet = options.triplet;
     var name_parts = std.mem.splitScalar(u8, name, '.');
     const basename = name_parts.first();
     inline for (.{ "", "lib" }) |p| {
@@ -1250,20 +1276,33 @@ fn installVcpkgLibrary(
     return name;
 }
 
-fn linkGlew(c: *std.Build.Step.Compile, prefer_system: bool, triplet: String, debug_lib: bool) !void {
+fn linkGlew(
+    c: *std.Build.Step.Compile,
+    triplet: String,
+    options: struct { prefer_system: bool, debug_lib: bool },
+) !void {
+    const prefer_system = options.prefer_system;
+    const debug_lib = options.debug_lib;
     try addVcpkgInstalledPaths(c.step.owner, c, triplet, debug_lib);
     if (c.rootModuleTarget().os.tag == .windows) {
         c.root_module.linkSystemLibrary("gdi32", .{});
         const glew = if (debug_lib) "glew32d" else "glew32";
         c.root_module.linkSystemLibrary(glew, .{});
-        try linkVcpkgLibrary(c, glew, triplet, debug_lib); // VCPKG on x64-windows-cross generates bin/glew32.dll but lib/libglew32.dll.a
-        _ = try installVcpkgLibrary(c.step.owner, if (c.kind == .lib) .lib else .bin, c.rootModuleTarget().os.tag, glew, triplet, debug_lib);
+        // VCPKG on x64-windows-cross generates bin/glew32.dll but lib/libglew32.dll.a
+        try linkVcpkgLibrary(c, debug_lib, .{ .name = glew, .triplet = triplet });
+        _ = try installVcpkgLibrary(
+            c.step.owner,
+            if (c.kind == .lib) .lib else .bin,
+            c.rootModuleTarget().os.tag,
+            debug_lib,
+            .{ .name = glew, .triplet = triplet },
+        );
         c.root_module.linkSystemLibrary("opengl32", .{ .needed = true });
     } else if (prefer_system) {
         c.root_module.linkSystemLibrary("glew", .{ .preferred_link_mode = .dynamic });
     } else {
-        if (!try linkVcpkgLibraryStatus(c, if (debug_lib) "glewd" else "glew", triplet, debug_lib))
-            try linkVcpkgLibrary(c, if (debug_lib) "GLEWd" else "GLEW", triplet, debug_lib); // is sometimes capitalized
+        if (!try linkVcpkgLibraryStatus(c, debug_lib, .{ .name = if (debug_lib) "glewd" else "glew", .triplet = triplet }))
+            try linkVcpkgLibrary(c, debug_lib, .{ .name = if (debug_lib) "GLEWd" else "GLEW", .triplet = triplet }); // is sometimes capitalized
         c.root_module.linkSystemLibrary("GL", .{});
     }
 }
@@ -1308,7 +1347,14 @@ fn pathExists(io: std.Io, path: String) ?String {
     }
 }
 
-fn hostToTargetPath(alloc: std.mem.Allocator, io: std.Io, target: std.Target.Os.Tag, path: String, target_sysroot_in_host: String) !String {
+fn hostToTargetPath(
+    alloc: std.mem.Allocator,
+    io: std.Io,
+    target: std.Target.Os.Tag,
+    options: struct { path: String, target_sysroot_in_host: String },
+) !String {
+    const path = options.path;
+    const target_sysroot_in_host = options.target_sysroot_in_host;
     @setEvalBranchQuota(3000);
     if (target == builtin.os.tag) {
         return path;
@@ -1343,7 +1389,7 @@ fn defineForMSVC(module: *std.Build.Module, target: std.Target) void {
 
 fn setOutputFormat(lib: *std.Build.Step.Compile, cmd: *std.Build.Step) !void {
     const b = lib.step.owner;
-    switch (options.output) {
+    switch (build_options.output) {
         .BC => {
             cmd.dependOn(&b.addInstallFileWithDir(lib.getEmittedLlvmBc(), .lib, "deshader.bc").step);
             lib.root_module.stack_check = false;

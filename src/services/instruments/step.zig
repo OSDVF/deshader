@@ -272,12 +272,13 @@ fn bufferIndexer(processor: *Processor, comptime component: String) String {
 
 fn checkAndHit(
     processor: *Processor,
-    comptime cond: String,
-    cond_args: anytype,
     step_id: usize,
-    comptime ret: String,
+    comptime options: struct { cond: String, ret: String },
+    cond_args: anytype,
     ret_args: anytype,
 ) !String {
+    const cond = options.cond;
+    const ret = options.ret;
     return try processor.print(
         "{s}{s}({d}, " ++ (if (cond.len > 0) cond ++ "," else "") ++ ret ++ ")",
         .{
@@ -386,35 +387,41 @@ fn writeConstructor(writer: anytype, t: sema.Symbol.Type, context: *Processor.Tr
 fn advanceAndCheck(
     processor: *Processor,
     step_id: usize,
-    is_void: bool,
-    has_bp: bool,
     context: *Processor.TraverseContext,
+    options: struct { is_void: bool, has_bp: bool },
 ) !String {
+    const is_void = options.is_void;
+    const has_bp = options.has_bp;
     const bp_cond = "(" ++ step_counter ++ ">={s})";
     const return_init = "{s}({s})";
     return // TODO initialize the empty return type
     if (has_bp)
         if (is_void)
-            checkAndHit(processor, bp_cond, .{desiredBP(processor.config.stage_type)}, step_id, "", .{})
+            checkAndHit(processor, step_id, .{ .cond = bp_cond, .ret = "" }, .{desiredBP(processor.config.stage_type)}, .{})
         else
             checkAndHit(
                 processor,
-                bp_cond,
-                .{desiredBP(processor.config.stage_type)},
                 step_id,
-                return_init,
+                .{ .cond = bp_cond, .ret = return_init },
+                .{desiredBP(processor.config.stage_type)},
                 if (context.scope.visibleType(context.function.?.return_type)) |t|
                     .{ context.function.?.return_type, try generateConstructor(processor, t, context) }
                 else
                     .{ context.function.?.return_type, "0" },
             )
     else if (is_void)
-        checkAndHit(processor, "", .{}, step_id, "", .{})
+        checkAndHit(processor, step_id, .{ .cond = "", .ret = "" }, .{}, .{})
     else
-        checkAndHit(processor, "", .{}, step_id, return_init, if (context.scope.visibleType(context.function.?.return_type)) |t|
-            .{ context.function.?.return_type, try generateConstructor(processor, t, context) }
-        else
-            .{ context.function.?.return_type, "0" });
+        checkAndHit(
+            processor,
+            step_id,
+            .{ .cond = "", .ret = return_init },
+            .{},
+            if (context.scope.visibleType(context.function.?.return_type)) |t|
+                .{ context.function.?.return_type, try generateConstructor(processor, t, context) }
+            else
+                .{ context.function.?.return_type, "0" },
+        );
 }
 
 /// Recursively add the functionality: break the caller function after a call to a function with the `name`
@@ -784,7 +791,7 @@ pub fn instrument(
             if (controls(processor.config.stage).?.desired_step != null or has_breakpoint) {
                 // insert the step's check'n'break
                 try context.inserts.insertTail(
-                    try advanceAndCheck(processor, step.id, parent_is_void, has_breakpoint, context),
+                    try advanceAndCheck(processor, step.id, context, .{ .is_void = parent_is_void, .has_bp = has_breakpoint }),
                     span.start,
                     span.length(),
                 );

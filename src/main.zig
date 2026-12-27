@@ -12,7 +12,7 @@
 
 const std = @import("std");
 const builtin = @import("builtin");
-const options = @import("options");
+const build_options = @import("options");
 const common = @import("common");
 const log = common.log;
 const commands = @import("commands.zig");
@@ -57,7 +57,15 @@ pub export fn deshaderAddSourceBreakpoint(
     hit_condition: ?[*:0]const u8,
     log_message: ?[*:0]const u8,
 ) callconv(.c) BreakpointResult {
-    if (wrapErrorHandling(addSourceBreakpoint, .{ service, ref, part, line, column, condition, hit_condition, log_message })) |result|
+    if (wrapErrorHandling(addSourceBreakpoint, .{ service, AddSourceBreakpointOptions{
+        .ref = ref,
+        .part = part,
+        .line = line,
+        .column = column,
+        .condition = condition,
+        .hit_condition = hit_condition,
+        .log_message = log_message,
+    } })) |result|
         return result
     else
         return .{
@@ -66,8 +74,7 @@ pub export fn deshaderAddSourceBreakpoint(
         };
 }
 
-fn addSourceBreakpoint(
-    service: *Service,
+const AddSourceBreakpointOptions = struct {
     ref: u64,
     part: usize,
     line: usize,
@@ -75,7 +82,19 @@ fn addSourceBreakpoint(
     condition: ?[*:0]const u8,
     hit_condition: ?[*:0]const u8,
     log_message: ?[*:0]const u8,
+};
+
+fn addSourceBreakpoint(
+    service: *Service,
+    options: AddSourceBreakpointOptions,
 ) !BreakpointResult {
+    const ref = options.ref;
+    const part = options.part;
+    const line = options.line;
+    const column = options.column;
+    const condition = options.condition;
+    const hit_condition = options.hit_condition;
+    const log_message = options.log_message;
     const result = try frontend.fromOpaque(service).addBreakpoint(
         frontend.ResourceLocator.fromSourceRef(@enumFromInt(ref), part),
         debug.SourceBreakpoint{
@@ -136,10 +155,12 @@ pub export fn deshaderListPrograms(
     var result = backends.gl.current.Programs.listDir(
         common.allocator,
         std.mem.span(path),
-        recursive,
-        physical,
-        meta,
-        if (postfix) |n| std.mem.span(n) else null,
+        .{
+            .recursive = recursive,
+            .physical = physical,
+            .meta = meta,
+            .nested_postfix = if (postfix) |n| std.mem.span(n) else null,
+        },
     ) catch return null;
     count.* = result.items.len;
     return (result.toOwnedSlice(common.allocator) catch return null).ptr;
@@ -156,10 +177,12 @@ pub export fn deshaderListSources(
     var result = backends.gl.current.Shaders.listDir(
         common.allocator,
         std.mem.span(path),
-        recursive,
-        physical,
-        meta,
-        if (postfix) |n| std.mem.span(n) else null,
+        .{
+            .recursive = recursive,
+            .physical = physical,
+            .meta = meta,
+            .nested_postfix = if (postfix) |n| std.mem.span(n) else null,
+        },
     ) catch return null;
     count.* = result.items.len;
     return (result.toOwnedSlice(common.allocator) catch return null).ptr;
@@ -317,9 +340,9 @@ pub export fn deshaderThreadMode(single: bool) callconv(.c) void {
 /// Writes a pointer to deshader version string to `output`. The string is null-terminated.
 pub export fn deshaderVersion(output: ?*[*:0]const u8) callconv(.c) void {
     if (output) |o| {
-        o.* = options.version.ptr;
+        o.* = build_options.version.ptr;
     } else {
-        log.info("Deshader version: {s}", .{options.version});
+        log.info("Deshader version: {s}", .{build_options.version});
     }
 }
 
@@ -350,7 +373,7 @@ pub fn DllMain(
     return std.os.windows.BOOL.TRUE;
 }
 comptime {
-    if (options.otype != .None) {
+    if (build_options.otype != .None) {
         switch (builtin.os.tag) {
             .windows => @export(&DllMain, .{
                 .name = "DllMain",

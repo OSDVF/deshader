@@ -14,7 +14,7 @@ const builtin = @import("builtin");
 const positron = @import("positron");
 const httpz = @import("httpz");
 const common = @import("common");
-const options = @import("options");
+const build_options = @import("options");
 const extended_wv = @import("extended_wv.zig");
 
 const log = std.log.scoped(.GUI);
@@ -117,10 +117,10 @@ fn resolveMime(path: String) String {
 
 fn decompress(allocator: std.mem.Allocator, comptime file: String, dll_path: String, compressed_or_content: anytype) ![]u8 {
     const max_file_size = 20 * 1024 * 1024;
-    const f_address = file[options.editor_dir.len..];
+    const f_address = file[build_options.editor_dir.len..];
     _ = dll_path;
     if (builtin.optimize == .debug) {
-        var handle = try std.Io.Dir.cwd().openFile(common.io, options.editor_dir_absolute ++ f_address, .{});
+        var handle = try std.Io.Dir.cwd().openFile(common.io, build_options.editor_dir_absolute ++ f_address, .{});
         defer handle.close(common.io);
         var buf: [4096]u8 = undefined;
         var reader_wrap = handle.reader(common.io, &buf);
@@ -149,7 +149,9 @@ const Provider = positron.Provider(Handler);
 
 const ext_js_address = "/deshader-vscode/dist/extension.js";
 // basicaly a HTTP server
-pub fn createEditorProvider(port: u16, commands_uri: ?String, lsp_host: ?String) !*Provider {
+pub fn createEditorProvider(port: u16, options: struct { commands_uri: ?String, lsp_host: ?String }) !*Provider {
+    const commands_uri = options.commands_uri;
+    const lsp_host = options.lsp_host;
     var provider = try Provider.create(common.allocator, common.io, .{ .address = .localhost(port) }, .{}, .{});
     const allocator = provider.arena.allocator();
     provider.server.handler.allowed_origins = std.BufSet.init(common.allocator);
@@ -170,10 +172,10 @@ pub fn createEditorProvider(port: u16, commands_uri: ?String, lsp_host: ?String)
     defer if (builtin.optimize == .debug) allocator.free(dll_path);
     if (builtin.optimize == .debug) {
         // Let the provider read the files at runtime in debug mode
-        const editor_dir_path = options.editor_dir_absolute;
+        const editor_dir_path = build_options.editor_dir_absolute;
         try provider.dir.embedded.append(allocator, .{ .address = "/", .path = editor_dir_path, .resolveMime = &resolveMime });
     }
-    inline for (options.files) |file| {
+    inline for (build_options.files) |file| {
         @setEvalBranchQuota(5000);
         const lastDot = comptime std.mem.lastIndexOfScalar(u8, file, '.');
         const fileExt = if (lastDot != null) file[lastDot.? + 1 ..] else "";
@@ -185,8 +187,8 @@ pub fn createEditorProvider(port: u16, commands_uri: ?String, lsp_host: ?String)
             comptime continue; // Do not include sourcemaps in release builds
         }
 
-        const f_address = file[options.editor_dir.len..];
-        // assume all paths start with `options.editor_dir`
+        const f_address = file[build_options.editor_dir.len..];
+        // assume all paths start with `build_options.editor_dir`
         const compressed_or_content = if (builtin.optimize != .debug) @embedFile(file);
         if (std.ascii.eqlIgnoreCase(f_address, ext_js_address)) {
             const decompressed_data = try decompress(allocator, file, dll_path, compressed_or_content);
@@ -240,7 +242,7 @@ pub const EditorProviderError = error{ AlreadyRunning, NotRunning };
 pub var global_provider: ?*Provider = null;
 // SAFETY: assigned by the serverStart function
 var base_url: ZString = undefined;
-pub fn serverStart(port: u16, commands_url: ?String, lsp_host: ?String) !void {
+pub fn serverStart(port: u16, options: struct { commands_url: ?String, lsp_host: ?String }) !void {
     if (global_provider != null) {
         log.err("GUI server already running on port {?d}", .{switch (global_provider.?.server.config.address) {
             .ip => |ip| ip.getPort(),
@@ -248,7 +250,7 @@ pub fn serverStart(port: u16, commands_url: ?String, lsp_host: ?String) !void {
         }});
         return error.AlreadyRunning;
     }
-    global_provider = try createEditorProvider(port, commands_url, lsp_host);
+    global_provider = try createEditorProvider(port, .{ .commands_uri = options.commands_url, .lsp_host = options.lsp_host });
     errdefer {
         global_provider.?.destroy();
         global_provider = null;
@@ -289,14 +291,14 @@ pub const DESHADER_GUI_URL = common.env_prefix ++ "GUI_URL";
 
 /// Spawns a new thread that runs the editor
 /// This function will block until the editor is ready to be used
-pub fn editorShow(port: u16, commands_host: ?String, lsp_host: ?String) !void {
-    if (!options.editor) {
+pub fn editorShow(port: u16, options: struct { commands_host: ?String, lsp_host: ?String }) !void {
+    if (!build_options.editor) {
         log.err("GUI not embedded in this Deshader Launcher distribution. Cannot show it.", .{});
         return error.GuiNotEmbedded;
     }
 
     if (global_provider == null) {
-        try serverStart(port, commands_host, lsp_host);
+        try serverStart(port, .{ .commands_url = options.commands_host, .lsp_host = options.lsp_host });
     }
     if (gui_process != null or common.env.get(DESHADER_GUI_URL) != null) {
         log.err("GUI already running", .{});

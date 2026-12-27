@@ -144,8 +144,8 @@ const MultiIndexer = struct {
     }
 };
 
-fn checkStorageSize(check: usize, max: usize, variable: String) bool {
-    if (check > max) {
+fn checkStorageSize(variable: String, options: struct { check: usize, max: usize }) bool {
+    if (options.check > options.max) {
         log.debug("Not enough storage for {s}", .{variable});
         return false;
     }
@@ -287,7 +287,7 @@ fn writeVariable(
         .normal => |normal| switch (normal) {
             .primitive => |primitive| {
                 const total = @max(primitive.size_x, 1) * @max(primitive.size_y, 1);
-                if (!checkStorageSize(total, resp.unused_storage, name)) {
+                if (!checkStorageSize(name, .{ .check = total, .max = resp.unused_storage })) {
                     return false;
                 }
                 resp.unused_storage -= total;
@@ -298,7 +298,7 @@ fn writeVariable(
 
             .image => {
                 // Query image size and number of LOD levels
-                if (!checkStorageSize(1, resp.unused_storage, name)) {
+                if (!checkStorageSize(name, .{ .check = 1, .max = resp.unused_storage })) {
                     return false;
                 }
                 resp.unused_storage -= 1;
@@ -310,7 +310,7 @@ fn writeVariable(
             .sampler => {
                 // Query texture size and number of LOD levels
 
-                if (!checkStorageSize(2, resp.unused_storage, name)) {
+                if (!checkStorageSize(name, .{ .check = 2, .max = resp.unused_storage })) {
                     return false;
                 }
                 resp.unused_storage -= 2;

@@ -9,10 +9,10 @@
 const std = @import("std");
 const deshader = @import("deshader_stubs");
 const header_gen = @import("header_gen");
-const options = @import("options");
+const build_options = @import("options");
 const Ast = std.zig.Ast;
 
-const Generator = header_gen.HeaderGen(deshader, "deshader", options.h_dir);
+const Generator = header_gen.HeaderGen(deshader, "deshader", build_options.h_dir);
 
 /// Dispatch the header generator
 pub fn main(init: std.process.Init) !void {
@@ -22,7 +22,7 @@ pub fn main(init: std.process.Init) !void {
     // Find function argument names
     const allocator = init.gpa;
     defer gen.names.deinit(allocator);
-    inline for (.{ options.typesPath, options.instrumentationPath, options.shadersPath }) |file| {
+    inline for (.{ build_options.typesPath, build_options.instrumentationPath, build_options.shadersPath }) |file| {
         const content = try std.Io.Dir.cwd().readFileAllocOptions(init.io, file, allocator, .limited(10_000_000), .of(u8), 0);
         defer allocator.free(content);
         var ast = try Ast.parse(allocator, content, .{});
@@ -36,9 +36,8 @@ pub fn main(init: std.process.Init) !void {
                     &ast,
                     proto,
                     try arena_allocator.dupe(u8, ast.tokenSlice(n)),
-                    allocator,
-                    arena_allocator,
                     &gen,
+                    .{ .allocator = allocator, .arena_allocator = arena_allocator },
                 );
             } else if (ast.fullVarDecl(decl)) |v| {
                 // Process declaration of function pointers in structs
@@ -60,9 +59,8 @@ pub fn main(init: std.process.Init) !void {
                                             ast.tokenSlice(v.ast.mut_token + 1),
                                             ast.tokenSlice(f.ast.main_token),
                                         }),
-                                        allocator,
-                                        arena_allocator,
                                         &gen,
+                                        .{ .allocator = allocator, .arena_allocator = arena_allocator },
                                     );
                                 }
                             }
@@ -81,10 +79,11 @@ fn findFunctionArguments(
     ast: *const Ast,
     proto: Ast.full.FnProto,
     fn_name: []const u8,
-    allocator: std.mem.Allocator,
-    arena_allocator: std.mem.Allocator,
     gen: *Generator,
+    options: struct { allocator: std.mem.Allocator, arena_allocator: std.mem.Allocator },
 ) !void {
+    const allocator = options.allocator;
+    const arena_allocator = options.arena_allocator;
     var param_names = std.ArrayListUnmanaged([]const u8).empty;
     defer param_names.deinit(arena_allocator);
     // iterate through the parameters

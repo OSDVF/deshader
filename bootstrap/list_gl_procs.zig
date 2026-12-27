@@ -17,8 +17,7 @@ pub fn addListGlProcs(
     b: *std.Build,
     symbols_output: std.Build.LazyPath,
     target: std.Target.Os.Tag,
-    lib_names: []const String,
-    symbol_prefixes: []const String,
+    options: struct { lib_names: []const String, symbol_prefixes: []const String },
 ) std.Build.LazyPath {
     const exe = b.addExecutable(.{
         .name = "deshader-list-gl-procs",
@@ -31,11 +30,11 @@ pub fn addListGlProcs(
     const run = b.addRunArtifact(exe);
     run.addArg("--target");
     run.addArg(@tagName(target));
-    for (lib_names) |lib_name| {
+    for (options.lib_names) |lib_name| {
         run.addArg("--lib");
         run.addArg(lib_name);
     }
-    for (symbol_prefixes) |prefix| {
+    for (options.symbol_prefixes) |prefix| {
         run.addArg("--prefix");
         run.addArg(prefix);
     }

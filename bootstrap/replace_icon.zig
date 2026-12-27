@@ -13,8 +13,7 @@ const std = @import("std");
 
 pub fn addReplaceIcon(
     b: *std.Build,
-    docs: std.Build.LazyPath,
-    icon_svg: std.Build.LazyPath,
+    options: struct { docs: std.Build.LazyPath, icon_svg: std.Build.LazyPath },
 ) std.Build.LazyPath {
     const exe = b.addExecutable(.{
         .name = "deshader-replace-icon",
@@ -25,8 +24,8 @@ pub fn addReplaceIcon(
         }),
     });
     const run = b.addRunArtifact(exe);
-    run.addDirectoryArg(docs);
-    run.addFileArg(icon_svg);
+    run.addDirectoryArg(options.docs);
+    run.addFileArg(options.icon_svg);
     return run.addOutputFileArg("index.html");
 }
 

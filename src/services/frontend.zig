@@ -1708,7 +1708,7 @@ pub const Shader = struct {
                 return @ptrCast(self);
             }
         };
-        pub const StorageT = Storage(SourcePart, void, @This());
+        pub const StorageT = Storage(.{ .stored = SourcePart, .nested = void, .container = @This() });
     };
 
     /// Class for interacting with a single source code part.
@@ -2335,12 +2335,18 @@ pub const Shader = struct {
         fn addNestedToResult(
             allocator: std.mem.Allocator,
             part: Shader.SourcePart.WithIndex,
-            prepend: String,
-            nested_postfix: ?String,
-            untagged: ?bool,
-            meta: String,
+            options: struct {
+                prepend: String,
+                nested_postfix: ?String,
+                untagged: ?bool,
+                meta: String,
+            },
             result: *std.ArrayListUnmanaged(CString),
         ) !void {
+            const prepend = options.prepend;
+            const nested_postfix = options.nested_postfix;
+            const untagged = options.untagged;
+            const meta = options.meta;
             return result.append(allocator, try std.fmt.allocPrintSentinel(
                 allocator,
                 "{s}{s}{s}{}{s}{s}{s}",
@@ -2385,10 +2391,30 @@ pub const Shader = struct {
             while (shader_iter.next()) |part| {
                 if (part.source.tag == null) has_untagged = true;
                 if (untagged == null or (part.source.tag == null) == untagged.?) {
-                    try addNestedToResult(allocator, part, prepend, nested_postfix, untagged, "", result);
+                    try addNestedToResult(
+                        allocator,
+                        part,
+                        .{
+                            .prepend = prepend,
+                            .nested_postfix = nested_postfix,
+                            .untagged = untagged,
+                            .meta = "",
+                        },
+                        result,
+                    );
                     if (meta) {
                         for (std.meta.tags(storage.MetaFile)) |m| {
-                            try addNestedToResult(allocator, part, prepend, nested_postfix, untagged, @tagName(m), result);
+                            try addNestedToResult(
+                                allocator,
+                                part,
+                                .{
+                                    .prepend = prepend,
+                                    .nested_postfix = nested_postfix,
+                                    .untagged = untagged,
+                                    .meta = @tagName(m),
+                                },
+                                result,
+                            );
                         }
                     }
                 }
@@ -2613,7 +2639,7 @@ pub const Shader = struct {
                 }
             };
         };
-        pub const StorageT = Storage(@This(), Shader.SourcePart, void);
+        pub const StorageT = Storage(.{ .stored = @This(), .nested = Shader.SourcePart, .container = void });
         pub const Ref = enum(declarations.types.PlatformRef) {
             root = 0,
             _,
@@ -2885,9 +2911,14 @@ pub fn sourceContext(service: *Service, ref: u64, source_index: usize, context: 
         return error.TargetNotFound;
     }
 }
+pub const SourceOptions = struct {
+    compile: bool = true,
+    link: bool = true,
+};
+
 /// Assign and save `SourcePart`'s source code physically.
 /// New source will be copied and owned by the `SourcePart`.
-pub fn saveSource(service: *Service, locator: ResourceLocator, new: String, compile: bool, link: bool) !void {
+pub fn saveSource(service: *Service, locator: ResourceLocator, new: String, options: SourceOptions) !void {
     const shader = try service.getSourceByRLocator(locator);
 
     const newZ = try shader.stage.allocator.dupeSentinel(u8, new, 0);
@@ -2903,21 +2934,23 @@ pub fn saveSource(service: *Service, locator: ResourceLocator, new: String, comp
             log.err("Probably failed to save shader {x} (code {d})", .{ shader.ref(), result });
         }
     } else log.err("No save function for shader {x}", .{shader.ref()});
-    try service.setSource(shader, new, compile, link);
+    try service.setSource(shader, new, options);
     if (!success) {
         return error.Unexpected;
     }
 }
 
 pub fn setSourceByLocator(service: *Service, locator: ResourceLocator, new: String) !void {
-    return service.setSource(try service.getSourceByRLocator(locator) orelse return error.TargetNotFound, new, true, true);
+    return service.setSource(try service.getSourceByRLocator(locator) orelse return error.TargetNotFound, new, .{});
 }
 
-pub fn setSourceByLocator2(service: *Service, locator: ResourceLocator, new: String, compile: bool, link: bool) !void {
-    return service.setSource(try service.getSourceByRLocator(locator), new, compile, link);
+pub fn setSourceByLocator2(service: *Service, locator: ResourceLocator, new: String, options: SourceOptions) !void {
+    return service.setSource(try service.getSourceByRLocator(locator), new, options);
 }
 
-pub fn setSource(service: *Service, part: *Shader.SourcePart, new: String, compile: bool, link: bool) !void {
+pub fn setSource(service: *Service, part: *Shader.SourcePart, new: String, options: SourceOptions) !void {
+    const compile = options.compile;
+    const link = options.link;
     const old_source = part.source;
 
     part.source = try part.stage.allocator.dupe(u8, new);

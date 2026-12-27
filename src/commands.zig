@@ -16,7 +16,7 @@ const analyzer = @import("glsl_analyzer");
 const common = @import("common");
 const logging = common.logging;
 const DeshaderLog = common.log;
-const options = @import("options");
+const build_options = @import("options");
 const storage = @import("services/storage.zig");
 const dap = @import("services/debug.zig");
 const frontend = @import("services/frontend.zig");
@@ -52,7 +52,15 @@ const Command = struct {
     c: *const anyopaque,
     free: ?*const anyopaque,
 
-    fn dispatch(target_command: Command, context: anytype, command_name: String, query: String, body: String, handle: anytype) !void {
+    fn dispatch(
+        target_command: Command,
+        context: anytype,
+        options: struct { command_name: String, query: String, body: String },
+        handle: anytype,
+    ) !void {
+        const command_name = options.command_name;
+        const query = options.query;
+        const body = options.body;
         var echo = command_name;
         var parsed_args: ?ArgumentsMap = if (query.len > 0) try common.queryToArgsMap(common.allocator, query) else null;
         defer if (parsed_args) |*a| {
@@ -431,7 +439,7 @@ const Handler = struct {
 
         const body = req.body() orelse "";
 
-        try command.dispatch(res, command_name, req.url.query, body, dispatch);
+        try command.dispatch(res, .{ .command_name = command_name, .query = req.url.query, .body = body }, dispatch);
     }
 
     fn dispatch(res: *httpz.Response, result_or_error: anytype, command_echo: String, free: ?*const fn (@TypeOf(result_or_error)) void) !void {
@@ -597,7 +605,7 @@ const WSHandler = struct {
         defer common.allocator.free(query_d);
 
         if (commands.all_map.get(command_name)) |target_command| {
-            try target_command.dispatch(self, request, query_d, body, handleInner);
+            try target_command.dispatch(self, .{ .command_name = request, .query = query_d, .body = body }, handleInner);
         } else {
             DeshaderLog.warn("Command not found: {s}", .{command_name});
             try self.conn.writeText("404: Command not found\n");
@@ -1304,17 +1312,21 @@ pub const commands = struct {
                     .programs => |locator| context.service.Programs.list(
                         common.allocator,
                         locator,
-                        in_params.value.recursive orelse false,
-                        in_params.value.physical orelse true,
-                        in_params.value.meta orelse false,
-                        ">",
+                        .{
+                            .recursive = in_params.value.recursive orelse false,
+                            .physical = in_params.value.physical orelse true,
+                            .meta = in_params.value.meta orelse false,
+                            .nested_postfix = ">",
+                        },
                     ), //indicate that sources under programs are "symlinks"
                     .sources => |locator| context.service.Shaders.list(
                         common.allocator,
                         locator,
-                        in_params.value.recursive orelse false,
-                        in_params.value.physical orelse true,
-                        in_params.value.meta orelse false,
+                        .{
+                            .recursive = in_params.value.recursive orelse false,
+                            .physical = in_params.value.physical orelse true,
+                            .meta = in_params.value.meta orelse false,
+                        },
                     ),
                     else => return storage.Error.InvalidPath,
                 };
@@ -1407,8 +1419,10 @@ pub const commands = struct {
         try locator.service.setSourceByLocator2(
             locator.resource orelse return frontend.ResourceLocator.Error.Protected,
             content,
-            in_params.value.compile orelse true,
-            in_params.value.link orelse true,
+            .{
+                .compile = in_params.value.compile orelse true,
+                .link = in_params.value.link orelse true,
+            },
         );
     }
 
@@ -1419,8 +1433,10 @@ pub const commands = struct {
         try locator.service.saveSource(
             locator.resource orelse return frontend.ResourceLocator.Error.Protected,
             content,
-            in_params.value.compile orelse true,
-            in_params.value.link orelse true,
+            .{
+                .compile = in_params.value.compile orelse true,
+                .link = in_params.value.link orelse true,
+            },
         );
     }
 
@@ -1650,7 +1666,7 @@ pub const commands = struct {
     }
 
     pub fn version() !String {
-        return options.version;
+        return build_options.version;
     }
 
     const all_map = blk: {

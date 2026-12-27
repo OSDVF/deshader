@@ -8,7 +8,7 @@
 
 const std = @import("std");
 const builtin = @import("builtin");
-const options = @import("options");
+const build_options = @import("options");
 const args = @import("args");
 const analysis = @import("analysis.zig");
 const gui = @import("gui.zig");
@@ -166,10 +166,16 @@ pub fn main(init: std.process.Init) !u8 {
             }
         }
         if (editor_presentation != .Shown) {
-            try gui.serverStart(cli_args.options.port.?, cli_args.options.commands, cli_args.options.lsp);
+            try gui.serverStart(cli_args.options.port.?, .{
+                .commands_url = cli_args.options.commands,
+                .lsp_host = cli_args.options.lsp,
+            });
         }
         if ((cli_args.options.editor and editor_presentation == .Shown) or explicit_gui) {
-            try gui.editorShow(cli_args.options.port.?, cli_args.options.commands, cli_args.options.lsp);
+            try gui.editorShow(cli_args.options.port.?, .{
+                .commands_host = cli_args.options.commands,
+                .lsp_host = cli_args.options.lsp,
+            });
         }
 
         // Language Server
@@ -232,7 +238,7 @@ pub fn main(init: std.process.Init) !u8 {
                     }
                     break :resolve try path.join(
                         common.allocator,
-                        &[_]String{ deshader_path_buffer[0..std.mem.indexOfScalar(u8, deshader_path_buffer, 0).?], options.deshaderLibName },
+                        &[_]String{ deshader_path_buffer[0..std.mem.indexOfScalar(u8, deshader_path_buffer, 0).?], build_options.deshaderLibName },
                     );
                 },
                 .macos => resolve: {
@@ -294,27 +300,43 @@ pub fn main(init: std.process.Init) !u8 {
                     const full_symlinkdir = try common.getFullPath(common.allocator, symlink_dir);
                     defer common.allocator.free(full_symlinkdir);
                     if (!std.ascii.eqlIgnoreCase(full_dir, full_symlinkdir)) {
-                        try symlinkLibToLib(cwd, deshader_path, symlink_dir, options.deshaderLibName, yes_to_replace);
+                        try symlinkLibToLib(cwd, yes_to_replace, .{
+                            .target_path = deshader_path,
+                            .symlink_dir = symlink_dir,
+                            .dll_name = build_options.deshaderLibName,
+                        });
 
-                        inline for (options.dependencies) |lib| {
+                        inline for (build_options.dependencies) |lib| {
                             const target_path = try path.join(common.allocator, &.{ deshader_dir, lib });
                             defer common.allocator.free(target_path);
-                            try symlinkLibToLib(cwd, target_path, symlink_dir, lib, yes_to_replace);
+                            try symlinkLibToLib(cwd, yes_to_replace, .{
+                                .target_path = target_path,
+                                .symlink_dir = symlink_dir,
+                                .dll_name = lib,
+                            });
                         }
                     }
                 }
-                const local_deshader = try path.join(common.allocator, &[_]String{ symlink_dir, options.deshaderLibName });
+                const local_deshader = try path.join(common.allocator, &[_]String{ symlink_dir, build_options.deshaderLibName });
                 defer common.allocator.free(local_deshader);
 
                 // DLL replacement: symlink opengl32.dll and vulkan-1.dll to the symlinked Deshader
                 inline for (DefaultDllNames) |lib| {
-                    try symlinkLibToLib(cwd, local_deshader, symlink_dir, lib, yes_to_replace);
+                    try symlinkLibToLib(cwd, yes_to_replace, .{
+                        .target_path = local_deshader,
+                        .symlink_dir = symlink_dir,
+                        .dll_name = lib,
+                    });
                 }
                 const extra_lib_paths = common.env.get(common.env_prefix ++ "HOOK_LIBS");
                 if (extra_lib_paths) |eln| {
                     var extra_lib_it = std.mem.splitScalar(u8, eln, ':');
                     while (extra_lib_it.next()) |lib| {
-                        try symlinkLibToLib(cwd, local_deshader, symlink_dir, lib, yes_to_replace);
+                        try symlinkLibToLib(cwd, yes_to_replace, .{
+                            .target_path = local_deshader,
+                            .symlink_dir = symlink_dir,
+                            .dll_name = lib,
+                        });
                     }
                 }
             } else {
@@ -402,7 +424,10 @@ pub fn main(init: std.process.Init) !u8 {
     return 0;
 }
 
-fn symlinkLibToLib(cwd: std.Io.Dir, target_path: String, symlink_dir: String, dll_name: String, yes: bool) !void {
+fn symlinkLibToLib(cwd: std.Io.Dir, yes: bool, options: struct { target_path: String, symlink_dir: String, dll_name: String }) !void {
+    const target_path = options.target_path;
+    const symlink_dir = options.symlink_dir;
+    const dll_name = options.dll_name;
     var buffer: [std.Io.Dir.max_path_bytes]u8 = undefined;
     const symlink_path = try path.join(common.allocator, &[_]String{ symlink_dir, dll_name });
     defer common.allocator.free(symlink_path);
@@ -488,18 +513,18 @@ const SearchPaths = struct {
             0 => return try common.allocator.dupe(u8, specified_deshader_path orelse return self.nextAlloc()), // DESHADER_LIB as absolute path
             1 => return try std.fs.path.join(
                 common.allocator,
-                &.{ specified_deshader_path orelse return self.nextAlloc(), options.deshaderLibName },
+                &.{ specified_deshader_path orelse return self.nextAlloc(), build_options.deshaderLibName },
             ), // DESHADER_LIB as directory
             2 => { // libdeshader.so in cwd
-                if (std.Io.Dir.cwd().access(common.io, options.deshaderLibName, .{})) {
-                    return try common.getFullPath(common.allocator, options.deshaderLibName);
+                if (std.Io.Dir.cwd().access(common.io, build_options.deshaderLibName, .{})) {
+                    return try common.getFullPath(common.allocator, build_options.deshaderLibName);
                 } else |_| {
                     return self.nextAlloc();
                 }
             },
             // RPATH-like relative path
-            3 => return try std.fs.path.join(common.allocator, &.{ this_dir, options.deshaderRelativeRoot, options.deshaderLibName }),
-            4 => return try common.allocator.dupe(u8, options.deshaderLibName), // Just the library name
+            3 => return try std.fs.path.join(common.allocator, &.{ this_dir, build_options.deshaderRelativeRoot, build_options.deshaderLibName }),
+            4 => return try common.allocator.dupe(u8, build_options.deshaderLibName), // Just the library name
             5 => { // Pick from system directories
                 if (will_show_gui) {
                     const err =
@@ -596,7 +621,10 @@ fn controller(
             gui.editorTerminate() catch {};
             return;
         } else if (std.ascii.eqlIgnoreCase(n, "e")) {
-            gui.editorShow(cli.options.port.?, cli.options.commands, cli.options.lsp) catch {};
+            gui.editorShow(cli.options.port.?, .{
+                .commands_host = cli.options.commands,
+                .lsp_host = cli.options.lsp,
+            }) catch {};
         } else {
             var stderr_buffer: [1024]u8 = undefined;
             var stderr_writer = std.Io.File.stderr().writer(common.io, &stderr_buffer);

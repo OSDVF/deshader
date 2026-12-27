@@ -1043,11 +1043,12 @@ fn processExpression(
     self: *@This(),
     node: NodeId,
     context: *TraverseContext,
-    do_instruments: bool,
-    only_children: bool,
-    comptime make_function: bool,
+    options: struct { do_instruments: bool, only_children: bool, make_function: bool },
     to_replace: ?[]analyzer.parse.Span,
 ) common.types.FnErrorSet(@TypeOf(processNode))!?CompoundResult {
+    const do_instruments = options.do_instruments;
+    const only_children = options.only_children;
+    const make_function = options.make_function;
     _ = make_function; //TODO
     const tree = self.parsed.tree;
     const previous = context.statement;
@@ -1315,7 +1316,12 @@ fn resolveNode(self: *@This(), node: NodeId, context: *TraverseContext, do_instr
                     var nested = try context.nested(self.config.allocator);
 
                     const cond: analyzer.syntax.ConditionList = self.extract(for_loop, .condition_list) orelse return Error.InvalidTree;
-                    _ = try self.processExpression(cond.node, &nested, do_instruments, true, true, null);
+                    _ = try self.processExpression(
+                        cond.node,
+                        &nested,
+                        .{ .do_instruments = do_instruments, .only_children = true, .make_function = true },
+                        null,
+                    );
                     // TODO how to place guards into more branches simultaneously?
 
                     //TODO support breaking execution inside the loop header
@@ -1327,7 +1333,12 @@ fn resolveNode(self: *@This(), node: NodeId, context: *TraverseContext, do_instr
 
                 if (WhileLoop.tryExtract(tree, node)) |while_loop| if (self.extractNode(while_loop, .keyword_while)) |while_kw| {
                     _ = try self.processNode(while_kw, context, do_instruments);
-                    _ = try self.processExpression(try self.extractNodeForce(while_loop, .condition_list), context, do_instruments, true, true, null);
+                    _ = try self.processExpression(
+                        try self.extractNodeForce(while_loop, .condition_list),
+                        context,
+                        .{ .do_instruments = do_instruments, .only_children = true, .make_function = true },
+                        null,
+                    );
 
                     break :blk if (self.extractNode(while_loop, .block)) |block| .{ .block = block } else null;
                 };
@@ -1335,7 +1346,12 @@ fn resolveNode(self: *@This(), node: NodeId, context: *TraverseContext, do_instr
                 if (DoLoop.tryExtract(tree, node)) |do_loop| if (self.extractNode(do_loop, .keyword_do)) |do_kw| {
                     _ = try self.processNode(do_kw, context, do_instruments);
                     _ = try self.processNode(try self.extractNodeForce(do_loop, .keyword_while), context, do_instruments);
-                    _ = try self.processExpression(try self.extractNodeForce(do_loop, .condition_list), context, do_instruments, true, true, null);
+                    _ = try self.processExpression(
+                        try self.extractNodeForce(do_loop, .condition_list),
+                        context,
+                        .{ .do_instruments = do_instruments, .only_children = true, .make_function = true },
+                        null,
+                    );
 
                     break :blk if (self.extractNode(do_loop, .block)) |block| .{ .block = block } else null;
                 };
@@ -1391,7 +1407,12 @@ fn resolveNode(self: *@This(), node: NodeId, context: *TraverseContext, do_instr
         },
         // expression itself is not a tree node, so we must enumerate all the nodes that shoud be processed as "expressions"
         .argument, .expression_sequence, .condition_list, .initializer => //
-        try self.processExpression(node, context, do_instruments, true, false, null),
+        try self.processExpression(
+            node,
+            context,
+            .{ .do_instruments = do_instruments, .only_children = true, .make_function = false },
+            null,
+        ),
 
         .prefix => { // TODO propagate constants even if statically imperatively assigned in different statements
             const prefix = analyzer.syntax.PrefixExpression.tryExtract(tree, node) orelse return Error.InvalidTree;
@@ -1560,9 +1581,19 @@ fn resolveNode(self: *@This(), node: NodeId, context: *TraverseContext, do_instr
         .infix => {
             const infix = analyzer.syntax.InfixExpression.tryExtract(tree, node) orelse return Error.InvalidTree;
             const result = if (infix.get(.op, tree)) |op| if (infix.get(.left, tree)) |left|
-                if (try self.processExpression(left.node, context, do_instruments, false, false, null)) |left_result|
+                if (try self.processExpression(
+                    left.node,
+                    context,
+                    .{ .do_instruments = do_instruments, .only_children = false, .make_function = false },
+                    null,
+                )) |left_result|
                     sema.resolveInfix(op.inner, left_result, if (infix.get(.right, tree)) |right|
-                        try self.processExpression(right.node, context, do_instruments, false, false, null)
+                        try self.processExpression(
+                            right.node,
+                            context,
+                            .{ .do_instruments = do_instruments, .only_children = false, .make_function = false },
+                            null,
+                        )
                     else
                         null)
                 else
@@ -1575,7 +1606,12 @@ fn resolveNode(self: *@This(), node: NodeId, context: *TraverseContext, do_instr
         .postfix => {
             const postfix = analyzer.syntax.PostfixExpression.tryExtract(tree, node) orelse return Error.InvalidTree;
             const result = if (postfix.get(.expression, tree)) |ex|
-                try self.processExpression(ex.node, context, do_instruments, false, false, null)
+                try self.processExpression(
+                    ex.node,
+                    context,
+                    .{ .do_instruments = do_instruments, .only_children = false, .make_function = false },
+                    null,
+                )
             else
                 null;
             // ignore the operator and return the previous value

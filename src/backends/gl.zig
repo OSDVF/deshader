@@ -21,7 +21,7 @@
 const std = @import("std");
 const builtin = @import("builtin");
 const gl = @import("gl");
-const options = @import("options");
+const build_options = @import("options");
 const decls = @import("../declarations.zig");
 const frontend = @import("../services/frontend.zig");
 const Processor = @import("../services/processor.zig");
@@ -125,16 +125,16 @@ const ContextState = struct {
                             gl.ReadBuffer(@as(gl.@"enum", @intCast(interface.location)) + gl.COLOR_ATTACHMENT0);
                             const format = formatToPlatform(interface.format);
 
-                            try readPixels(
-                                @intCast(interface.x),
-                                @intCast(interface.y),
-                                @intCast(program_st.params.context.screen[0]),
-                                @intCast(program_st.params.context.screen[1]),
-                                format.format,
-                                format.type, // The same format as the texture
-                                @intCast(readback.data.len),
-                                readback.data.ptr,
-                            );
+                            try readPixels(.{
+                                .x = @intCast(interface.x),
+                                .y = @intCast(interface.y),
+                                .width = @intCast(program_st.params.context.screen[0]),
+                                .height = @intCast(program_st.params.context.screen[1]),
+                                .format = format.format,
+                                .type = format.type, // The same format as the texture
+                                .buf_size = @intCast(readback.data.len),
+                                .pixels = readback.data.ptr,
+                            });
                         },
                         else => unreachable, // TODO transform feedback
                     }
@@ -227,6 +227,8 @@ pub threadlocal var current: *frontend = no_service;
 
 // Functions to be wrapped by error handling
 const actions = struct {
+    const CreateNamedStringOptions = struct { namelen: gl.int, name: CString, stringlen: gl.int, string: CString };
+
     fn updateSearchPaths(shader: gl.uint, count: gl.sizei, paths: ?[*][*:0]const gl.char, lengths: ?[*]const gl.int) !void {
         const c_state = state.getPtr(current.context) orelse return;
         if (paths) |p| {
@@ -247,7 +249,11 @@ const actions = struct {
         }
     }
 
-    fn createNamedString(namelen: gl.int, name: CString, stringlen: gl.int, string: CString) !void {
+    fn createNamedString(options: CreateNamedStringOptions) !void {
+        const namelen = options.namelen;
+        const name = options.name;
+        const stringlen = options.stringlen;
+        const string = options.string;
         const result = try current.Shaders.appendUntagged(.named_strings);
         if (result.new) {
             result.container.currentSourceHost = namedStringSourceAlloc;
@@ -940,16 +946,20 @@ const Snapshot = struct {
         return [3]gl.int{ width, height, depth };
     }
 
-    fn restoreGlParams(comptime Schema: type, source: Schema, comptime function: String, comptime prefix: String) void {
+    fn restoreGlParams(
+        comptime Schema: type,
+        source: Schema,
+        comptime options: struct { function: String, prefix: String },
+    ) void {
         const schema_info = @typeInfo(Schema).@"struct";
         inline for (schema_info.field_names, schema_info.field_types) |field_name, field_type| {
             const f = @field(source, field_name);
             comptime var enum_name: [field_name.len]u8 = undefined;
             _ = comptime std.ascii.upperString(&enum_name, field_name);
-            const gl_function = @field(gl, function);
+            const gl_function = @field(gl, options.function);
             switch (field_type) {
-                gl.int => gl_function(@field(gl, prefix ++ enum_name), f),
-                gl.boolean => gl_function(@field(gl, prefix ++ enum_name), @intFromBool(f)),
+                gl.int => gl_function(@field(gl, options.prefix ++ enum_name), f),
+                gl.boolean => gl_function(@field(gl, options.prefix ++ enum_name), @intFromBool(f)),
                 else => {},
             }
         }
@@ -1059,8 +1069,8 @@ const Snapshot = struct {
         gl.BindBuffer(gl.PIXEL_PACK_BUFFER, snapshot.pixel_pack_buffer);
 
         // (un)pack parameters
-        restoreGlParams(Pack, snapshot.pack, "PixelStorei", "PACK_");
-        restoreGlParams(Pack, snapshot.unpack, "PixelStorei", "UNPACK_");
+        restoreGlParams(Pack, snapshot.pack, .{ .function = "PixelStorei", .prefix = "PACK_" });
+        restoreGlParams(Pack, snapshot.unpack, .{ .function = "PixelStorei", .prefix = "UNPACK_" });
 
         snapshot.bindEssential();
     }
@@ -1717,16 +1727,16 @@ fn clearReadbackBuffer(readback: *const decls.instrumentation.Readback) void {
 }
 
 /// Impement glReadnPixels for contexts older than Gl 4.5 and set pixel pack parameters to defaults
-fn readPixels(
+fn readPixels(options: struct {
     x: gl.int,
     y: gl.int,
     width: gl.sizei,
     height: gl.sizei,
     format: gl.@"enum",
-    @"type": gl.@"enum",
+    type: gl.@"enum",
     buf_size: usize,
     pixels: [*]u8,
-) std.mem.Allocator.Error!void {
+}) std.mem.Allocator.Error!void {
     // Reset pixel pack parameters
     gl.BindBuffer(gl.PIXEL_PACK_BUFFER, 0); // we do not want any PIXEL_PACK_BUFFER to be bound
 
@@ -1739,21 +1749,21 @@ fn readPixels(
     gl.PixelStorei(gl.PACK_ALIGNMENT, 1);
 
     if (isProcLoaded("ReadnPixels")) {
-        gl.ReadnPixels(x, y, width, height, format, @"type", @intCast(buf_size), pixels);
+        gl.ReadnPixels(options.x, options.y, options.width, options.height, options.format, options.type, @intCast(options.buf_size), options.pixels);
     } else {
-        const pixels_size: usize = @intCast((width - x) * (height - y));
-        if (pixels_size > buf_size) {
+        const pixels_size: usize = @intCast((options.width - options.x) * (options.height - options.y));
+        if (pixels_size > options.buf_size) {
             log.warn(
                 "glReadnPixels is not supported, falling back to glReadPixels. Source size is {d}, buffer size is {d}",
-                .{ pixels_size, buf_size },
+                .{ pixels_size, options.buf_size },
             );
             const temp = try common.allocator.alloc(u8, pixels_size);
             defer common.allocator.free(temp);
-            gl.ReadPixels(x, y, width, height, format, @"type", temp.ptr);
-            @memcpy(pixels, temp[0..buf_size]);
+            gl.ReadPixels(options.x, options.y, options.width, options.height, options.format, options.type, temp.ptr);
+            @memcpy(options.pixels, temp[0..options.buf_size]);
             // TODO do not use memcpy but instead move or realloc or resize
         } else {
-            gl.ReadPixels(x, y, width, height, format, @"type", pixels);
+            gl.ReadPixels(options.x, options.y, options.width, options.height, options.format, options.type, options.pixels);
         }
     }
 }
@@ -2704,7 +2714,9 @@ fn defaultLink(s: *decls.types.Service, self: decls.shaders.ProgramPayload) call
     return 0;
 }
 
-fn updateBufferIndexInfo(buffer: gl.uint, index: gl.uint, buffer_type: BufferType) void {
+fn updateBufferIndexInfo(buffer_type: BufferType, options: struct { buffer: gl.uint, index: gl.uint }) void {
+    const buffer = options.buffer;
+    const index = options.index;
     const c_state = state.getPtr(current.context) orelse return;
     if (buffer == 0) { //un-bind
         c_state.indexed_buffer_bindings.put(buffer_type, 0);
@@ -2722,7 +2734,7 @@ pub export fn glBindBufferBase(target: gl.@"enum", index: gl.uint, buffer: gl.ui
 
     gl.BindBufferBase(target, index, buffer);
     if (gl.GetError() == gl.NO_ERROR) {
-        updateBufferIndexInfo(buffer, index, @enumFromInt(target));
+        updateBufferIndexInfo(@enumFromInt(target), .{ .buffer = buffer, .index = index });
     }
 }
 
@@ -2734,7 +2746,7 @@ pub export fn glBindBufferRange(target: gl.@"enum", index: gl.uint, buffer: gl.u
 
     gl.BindBufferRange(target, index, buffer, offset, size);
     if (gl.GetError() == gl.NO_ERROR) {
-        updateBufferIndexInfo(buffer, index, @enumFromInt(target));
+        updateBufferIndexInfo(@enumFromInt(target), .{ .buffer = buffer, .index = index });
     }
 }
 
@@ -3668,7 +3680,12 @@ pub export fn glNamedStringARB(_type: gl.@"enum", _namelen: gl.int, _name: ?CStr
     }
 
     if (_string) |s| if (_name) |n|
-        wrapErrorHandling(actions.createNamedString, .{ _namelen, n, _stringlen, s });
+        wrapErrorHandling(actions.createNamedString, .{actions.CreateNamedStringOptions{
+            .namelen = _namelen,
+            .name = n,
+            .stringlen = _stringlen,
+            .string = s,
+        }});
 
     callIfLoaded("NamedStringARB", .{ _type, _namelen, _name, _stringlen, _string });
 }
@@ -4130,7 +4147,7 @@ pub fn makeCurrent(comptime api: anytype, params: anytype, c: ?*const anyopaque)
             }.loader else api.loader.?)) {
                 log.err("Failed to load some GL functions.", .{});
                 // Only do this if logging is enabled, because it adds a few megabytes to the binary size
-                if (options.logInterception)
+                if (build_options.logInterception)
                     @call(.never_inline, dumpProcTableErrors, .{c_state})
                 else
                     log.debug("Build with -DlogInterception to show which ones.", .{});
