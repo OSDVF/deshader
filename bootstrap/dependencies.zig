@@ -38,9 +38,15 @@ pub fn initSubprocess(self: *@This(), argv: []const String, cwd: ?String) !std.p
         .argv = argv,
         .cwd = if (cwd) |c| .{ .path = c } else .inherit,
         .environ_map = self.env_map,
-        .uid = if (builtin.target.os.tag == .windows or builtin.target.os.tag == .wasi) {} else null,
-        .gid = if (builtin.target.os.tag == .windows or builtin.target.os.tag == .wasi) {} else null,
-        .pgid = if (builtin.target.os.tag == .windows or builtin.target.os.tag == .wasi) {} else null,
+        .uid = if (builtin.target.os.tag == .windows or builtin.target.os.tag == .wasi) {
+            // no uid on Windows/WASI
+        } else null,
+        .gid = if (builtin.target.os.tag == .windows or builtin.target.os.tag == .wasi) {
+            // no gid on Windows/WASI
+        } else null,
+        .pgid = if (builtin.target.os.tag == .windows or builtin.target.os.tag == .wasi) {
+            // no pgid on Windows/WASI
+        } else null,
         .stdin = .ignore,
         // Redirect stdout to stderr: at configure time this process's stdout is
         // the build configuration file, so inherited child output would corrupt it.

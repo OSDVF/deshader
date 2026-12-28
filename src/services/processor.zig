@@ -176,11 +176,11 @@ pub const ProgramChannels = struct {
     responses: std.AutoArrayHashMapUnmanaged(u64, *anyopaque) = .empty,
 
     pub fn getControl(self: @This(), comptime T: type, id: u64) ?T {
-        return if (self.controls.get(id)) |p| @alignCast(@ptrCast(p)) else null;
+        return if (self.controls.get(id)) |p| @ptrCast(@alignCast(p)) else null;
     }
 
     pub fn getResponse(self: @This(), comptime T: type, id: u64) ?T {
-        return if (self.responses.get(id)) |p| @alignCast(@ptrCast(p)) else null;
+        return if (self.responses.get(id)) |p| @ptrCast(@alignCast(p)) else null;
     }
 
     pub fn deinit(self: *@This(), allocator: std.mem.Allocator) void {
@@ -226,7 +226,7 @@ pub const StageChannels = struct {
     }
 
     pub fn getOrCreateControl(self: *@This(), allocator: std.mem.Allocator, comptime T: type, id: u64, default_value: T) !*T {
-        return if (self.controls.get(id)) |p| @alignCast(@ptrCast(p)) else blk: {
+        return if (self.controls.get(id)) |p| @ptrCast(@alignCast(p)) else blk: {
             const p = try self.allocator.create(T);
             p.* = default_value;
             try self.controls.put(allocator, id, p);
@@ -235,11 +235,11 @@ pub const StageChannels = struct {
     }
 
     pub fn getControl(self: @This(), comptime T: type, id: u64) ?T {
-        return if (self.controls.get(id)) |p| @alignCast(@ptrCast(p)) else null;
+        return if (self.controls.get(id)) |p| @ptrCast(@alignCast(p)) else null;
     }
 
     pub fn getResponse(self: @This(), comptime T: type, id: u64) ?T {
-        return if (self.responses.get(id)) |p| @alignCast(@ptrCast(p)) else null;
+        return if (self.responses.get(id)) |p| @ptrCast(@alignCast(p)) else null;
     }
 
     pub fn renew(self: *@This(), allocator: std.mem.Allocator) void {
@@ -807,12 +807,15 @@ pub fn addStorage(
     result.* = value;
     return result;
 }
-pub fn VarResult(comptime T: type) type {
+// zwanzig false positive: T is used in the returned struct (`value_ptr: *T`).
+// zwanzig-disable: unused-parameter
+pub fn VarResult(T: type) type {
     return struct {
         found_existing: bool,
         value_ptr: *T,
     };
 }
+// zwanzig-enable: unused-parameter
 
 fn varImpl(
     self: *@This(),
@@ -829,24 +832,24 @@ fn varImpl(
             local.value_ptr.* = @ptrCast(try self.config.allocator.create(T));
             global.value_ptr.* = local.value_ptr.*;
             if (default) |d| {
-                @as(*T, @alignCast(@ptrCast(local.value_ptr.*))).* = d;
+                @as(*T, @ptrCast(@alignCast(local.value_ptr.*))).* = d;
             }
         }
         return VarResult(T){
             .found_existing = global.found_existing,
-            .value_ptr = @alignCast(@ptrCast(global.value_ptr.*)),
+            .value_ptr = @ptrCast(@alignCast(global.value_ptr.*)),
         };
     } else {
         const local = try source.getOrPut(self.config.allocator, id);
         if (!local.found_existing) {
             local.value_ptr.* = @ptrCast(try self.config.allocator.create(T));
             if (default) |d| {
-                @as(*T, @alignCast(@ptrCast(local.value_ptr.*))).* = d;
+                @as(*T, @ptrCast(@alignCast(local.value_ptr.*))).* = d;
             }
         }
         return VarResult(T){
             .found_existing = local.found_existing,
-            .value_ptr = @alignCast(@ptrCast(local.value_ptr.*)),
+            .value_ptr = @ptrCast(@alignCast(local.value_ptr.*)),
         };
     }
 }

@@ -456,6 +456,8 @@ pub fn resize(allocat: std.mem.Allocator, array: anytype, new_size: usize) !@Typ
 
 /// Beware, hashing pointers is a footgun, because objects can move around in memory.
 /// Use this only for pointers that are not going to be moved around.
+// zwanzig false positive: T is used in the returned struct (e.g. `key: T`).
+// zwanzig-disable: unused-parameter
 pub fn AddressContext(comptime T: type) type {
     return struct {
         pub fn hash(_: @This(), key: T) u32 {
@@ -466,6 +468,7 @@ pub fn AddressContext(comptime T: type) type {
         }
     };
 }
+// zwanzig-enable: unused-parameter
 
 pub fn ArrayAddressContext(comptime T: type) type {
     return struct {
@@ -480,6 +483,8 @@ pub fn ArrayAddressContext(comptime T: type) type {
 
 /// Variable length array with a maximum length.
 /// Backed by a fixed size array.
+// zwanzig false positive: T is used in the returned struct (`raw: [n]T`).
+// zwanzig-disable: unused-parameter
 pub fn VariableArray(comptime T: type, comptime max_length: comptime_int) type {
     return struct {
         /// The backing array. Has always the `MaxLength` size.
@@ -531,3 +536,4 @@ pub fn VariableArray(comptime T: type, comptime max_length: comptime_int) type {
         pub const Type = T;
     };
 }
+// zwanzig-enable: unused-parameter

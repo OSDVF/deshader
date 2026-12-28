@@ -26,7 +26,9 @@ pub fn Waiter(comptime Request: type, comptime Response: type) type {
         responded: std.Io.Condition = .init,
         responded_mutex: std.Io.Mutex = .init,
 
-        responding: if (DEBUG) bool else void = if (DEBUG) false else {},
+        responding: if (DEBUG) bool else void = if (DEBUG) false else {
+            // no response tracking in release builds
+        },
 
         const Self = @This();
 

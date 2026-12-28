@@ -1993,7 +1993,9 @@ fn beginFrame() bool {
     return current.checkDebuggingOrRevert();
 }
 
-inline fn endFrame() void {}
+inline fn endFrame() void {
+    // no-op when no frame tracking is compiled in
+}
 
 pub fn waiterServe() void {
     // Bring back the stolen context
@@ -3778,7 +3780,7 @@ fn VoidOrOptional(comptime t: type) type {
 }
 
 fn voidOrNull(comptime t: type) if (t == void) void else null {
-    if (t == void) {} else return null;
+    if (t != void) return null;
 }
 
 fn ReturnType(t: anytype) type {

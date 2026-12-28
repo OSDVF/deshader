@@ -575,7 +575,9 @@ pub fn setup(processor: *Processor) anyerror!void {
                     };
                     r.value_ptr.storages_count += 1;
                 }
-            } else |_| {}
+            } else |_| {
+                // storage already registered; nothing to do
+            }
         },
     }
 

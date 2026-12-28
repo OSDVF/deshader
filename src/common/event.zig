@@ -18,7 +18,9 @@ pub fn EventDispatcher(comptime Event: type, comptime Async: bool) type {
 
         const Self = @This();
         pub const GenericListener = Listener(?*anyopaque);
-        pub fn Listener(comptime Context: type) type {
+        // zwanzig false positive: Context is used in the returned fn type.
+        // zwanzig-disable-next-line: unused-parameter
+        pub fn Listener(Context: type) type {
             return fn (context: Context, event: Event, allocator: std.mem.Allocator) anyerror!void;
         }
 
@@ -56,7 +58,13 @@ pub fn EventDispatcher(comptime Event: type, comptime Async: bool) type {
         pub fn dispatchAsync(self: *Self, event: Event, arena: std.heap.ArenaAllocator) !void {
             try self.queue.append(
                 self.allocator,
-                .{ .event = event, .arena = arena, .from = if (builtin.optimize == .debug) @errorReturnTrace() else {} },
+                .{
+                    .event = event,
+                    .arena = arena,
+                    .from = if (builtin.optimize == .debug) @errorReturnTrace() else {
+                        // error return traces only exist in debug builds
+                    },
+                },
             );
         }
 

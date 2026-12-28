@@ -29,7 +29,7 @@ pub const c = struct {
         const len = c_sys.FormatMessageW(
             c_sys.FORMAT_MESSAGE_FROM_SYSTEM | c_sys.FORMAT_MESSAGE_IGNORE_INSERTS,
             null,
-            @intFromEnum(err),
+            @backingInt(err),
             (std.os.windows.LANG.NEUTRAL << 10) | std.os.windows.SUBLANG.DEFAULT,
             &buf_wstr,
             buf_wstr.len,
@@ -74,11 +74,9 @@ pub const c = struct {
                     .SUCCESS => return,
                     else => unreachable,
                 }
-                // SAFETY: deinit
-                self.* = undefined;
             }
 
-            pub fn lookup(self: *@This(), comptime T: type, name: [:0]const u8) ?T {
+            pub fn lookup(self: *@This(), T: type, name: [:0]const u8) ?T {
                 // dlsym (and other dl-functions) secretly take shadow parameter - return address on stack
                 // https://gcc.gnu.org/bugzilla/show_bug.cgi?id=66826
                 if (@call(.never_tail, dlsym orelse return null, .{ self.handle, name.ptr })) |symbol| {

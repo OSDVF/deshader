@@ -1,7 +1,7 @@
 .{
     .name = .deshader,
     .fingerprint = 0xa63c2de18a00ad91,
-    .minimum_zig_version = "0.16.2",
+    .minimum_zig_version = "0.17.1",
     .version = "0.0.1",
     .paths = .{
         "src",
@@ -46,6 +46,14 @@
         .translate_c = .{
             .url = "git+https://codeberg.org/ziglang/translate-c?ref=zig-0.17.x#cfac21f3199b2b02ce3fd7db652aa456421fe4ab",
             .hash = "translate_c-2.0.2-Q_BUWvBNBwDnyehSiuAJmdFcMYHYGA-Jc3KiYdrV2Dqx",
+        },
+        .zlinter = .{
+            .url = "git+https://github.com/kurtwagner/zlinter?ref=0.17.x#13c9aa94ce82d060af66f72dc9b69cc3afc0ea3d",
+            .hash = "zlinter-0.0.1-OjQ08b1sFgBvVWCbfIWjwfgKw7zQ9FjKOWOeuZIj6X0z",
+        },
+        .zwanzig = .{
+            .url = "https://github.com/forketyfork/zwanzig/archive/refs/tags/v0.18.0.tar.gz",
+            .hash = "zwanzig-0.18.0-oiXZlsybGwC0uweFOM7UeXeAUzIZGjA9X-4ASqOte78l",
         },
     },
 }

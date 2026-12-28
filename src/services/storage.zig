@@ -90,7 +90,9 @@ pub fn Storage(comptime config: struct { stored: type, nested: type, container: 
                     .parent = null,
                     .stat = Stat.now(),
                 },
-                .pool = if (Stored == void) {} else std.heap.MemoryPool(StoredOrContainer).empty,
+                .pool = if (Stored == void) {
+                    // no pool needed when Stored is void
+                } else std.heap.MemoryPool(StoredOrContainer).empty,
             };
         }
 
@@ -954,7 +956,9 @@ pub fn Storage(comptime config: struct { stored: type, nested: type, container: 
                         new_file.value_ptr.* = StoredTag{
                             .name = name_dupe,
                             .parent = dir,
-                            .target = if (Stored == void) {} else old_content,
+                            .target = if (Stored == void) {
+                                // void Stored has no target
+                            } else old_content,
                         };
                     } else if (create) {
                         return Error.TagExists;
@@ -999,7 +1003,9 @@ pub fn Storage(comptime config: struct { stored: type, nested: type, container: 
                         .name = name_dupe,
                         .parent = dir,
                         // SAFETY: meant to be initialiazed by the caller
-                        .target = if (Stored == void) {} else undefined,
+                        .target = if (Stored == void) {
+                            // void Stored has no target
+                        } else undefined,
                     };
                     // the caller should assign reverse pointer to the tag
                     return .{

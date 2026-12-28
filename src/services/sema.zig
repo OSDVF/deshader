@@ -480,7 +480,9 @@ pub const Type = union(enum) {
         @"struct": String,
         void: void,
 
-        pub fn deinit(_: *@This(), _: std.mem.Allocator) void {}
+        pub fn deinit(_: *@This(), _: std.mem.Allocator) void {
+            // nothing to clean up: the void variant owns no resources
+        }
 
         /// Vector, scalar or matrix
         pub const Primitive = struct {

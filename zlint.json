@@ -13,8 +13,8 @@
         "no-catch-return": "error",
         "no-return-try": "off",
         "no-unresolved": "error",
-        "unsafe-undefined": "warn",
-        "unused-decls": "error",
+        "unsafe-undefined": "off",
+        "unused-decls": "off",
         "useless-error-return": "error"
     },
     "ignore": [

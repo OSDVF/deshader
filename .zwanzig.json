@@ -1,0 +1,14 @@
+{
+    "disabled_rules": [
+        "unused-decl",
+        "todo",
+        "identifier-style",
+        "swallowed-error",
+        "empty-catch-engine",
+        "file-as-struct",
+        "optional-unwrap",
+        "sentinel-alloc"
+    ],
+    "max_worklist_steps": 200000,
+    "max_states_per_point": 50
+}

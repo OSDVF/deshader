@@ -74,63 +74,63 @@ const Command = struct {
             .Void => switch (target_command.a) {
                 0 => handle(
                     context,
-                    @as(*const fn () anyerror!void, @alignCast(@ptrCast(target_command.c)))(),
+                    @as(*const fn () anyerror!void, @ptrCast(@alignCast(target_command.c)))(),
                     echo,
-                    @alignCast(@ptrCast(target_command.free)),
+                    @ptrCast(@alignCast(target_command.free)),
                 ),
                 1 => handle(
                     context,
-                    @as(*const fn (?ArgumentsMap) anyerror!void, @alignCast(@ptrCast(target_command.c)))(parsed_args),
+                    @as(*const fn (?ArgumentsMap) anyerror!void, @ptrCast(@alignCast(target_command.c)))(parsed_args),
                     echo,
-                    @alignCast(@ptrCast(target_command.free)),
+                    @ptrCast(@alignCast(target_command.free)),
                 ),
                 2 => handle(
                     context,
-                    @as(*const fn (?ArgumentsMap, String) anyerror!void, @alignCast(@ptrCast(target_command.c)))(parsed_args, body),
+                    @as(*const fn (?ArgumentsMap, String) anyerror!void, @ptrCast(@alignCast(target_command.c)))(parsed_args, body),
                     echo,
-                    @alignCast(@ptrCast(target_command.free)),
+                    @ptrCast(@alignCast(target_command.free)),
                 ),
                 else => unreachable,
             },
             .String => switch (target_command.a) {
                 0 => handle(
                     context,
-                    @as(*const fn () anyerror!String, @alignCast(@ptrCast(target_command.c)))(),
+                    @as(*const fn () anyerror!String, @ptrCast(@alignCast(target_command.c)))(),
                     echo,
-                    @alignCast(@ptrCast(target_command.free)),
+                    @ptrCast(@alignCast(target_command.free)),
                 ),
                 1 => handle(
                     context,
-                    @as(*const fn (?ArgumentsMap) anyerror!String, @alignCast(@ptrCast(target_command.c)))(parsed_args),
+                    @as(*const fn (?ArgumentsMap) anyerror!String, @ptrCast(@alignCast(target_command.c)))(parsed_args),
                     echo,
-                    @alignCast(@ptrCast(target_command.free)),
+                    @ptrCast(@alignCast(target_command.free)),
                 ),
                 2 => handle(
                     context,
-                    @as(*const fn (?ArgumentsMap, String) anyerror!String, @alignCast(@ptrCast(target_command.c)))(parsed_args, body),
+                    @as(*const fn (?ArgumentsMap, String) anyerror!String, @ptrCast(@alignCast(target_command.c)))(parsed_args, body),
                     echo,
-                    @alignCast(@ptrCast(target_command.free)),
+                    @ptrCast(@alignCast(target_command.free)),
                 ),
                 else => unreachable,
             },
             .CString => switch (target_command.a) {
                 0 => handle(
                     context,
-                    @as(*const fn () anyerror!CString, @alignCast(@ptrCast(target_command.c)))(),
+                    @as(*const fn () anyerror!CString, @ptrCast(@alignCast(target_command.c)))(),
                     echo,
-                    @alignCast(@ptrCast(target_command.free)),
+                    @ptrCast(@alignCast(target_command.free)),
                 ),
                 1 => handle(
                     context,
-                    @as(*const fn (?ArgumentsMap) anyerror!CString, @alignCast(@ptrCast(target_command.c)))(parsed_args),
+                    @as(*const fn (?ArgumentsMap) anyerror!CString, @ptrCast(@alignCast(target_command.c)))(parsed_args),
                     echo,
-                    @alignCast(@ptrCast(target_command.free)),
+                    @ptrCast(@alignCast(target_command.free)),
                 ),
                 2 => handle(
                     context,
-                    @as(*const fn (?ArgumentsMap, String) anyerror!CString, @alignCast(@ptrCast(target_command.c)))(parsed_args, body),
+                    @as(*const fn (?ArgumentsMap, String) anyerror!CString, @ptrCast(@alignCast(target_command.c)))(parsed_args, body),
                     echo,
-                    @alignCast(@ptrCast(target_command.free)),
+                    @ptrCast(@alignCast(target_command.free)),
                 ),
                 else => unreachable,
             },
@@ -138,66 +138,66 @@ const Command = struct {
             .CStringArray => switch (target_command.a) {
                 0 => handle(
                     context,
-                    @as(*const fn () anyerror![]const CString, @alignCast(@ptrCast(target_command.c)))(),
+                    @as(*const fn () anyerror![]const CString, @ptrCast(@alignCast(target_command.c)))(),
                     echo,
-                    @alignCast(@ptrCast(target_command.free)),
+                    @ptrCast(@alignCast(target_command.free)),
                 ),
                 1 => handle(
                     context,
-                    @as(*const fn (?ArgumentsMap) anyerror![]const CString, @alignCast(@ptrCast(target_command.c)))(parsed_args),
+                    @as(*const fn (?ArgumentsMap) anyerror![]const CString, @ptrCast(@alignCast(target_command.c)))(parsed_args),
                     echo,
-                    @alignCast(@ptrCast(target_command.free)),
+                    @ptrCast(@alignCast(target_command.free)),
                 ),
                 2 => handle(
                     context,
-                    @as(*const fn (?ArgumentsMap, String) anyerror![]const CString, @alignCast(@ptrCast(target_command.c)))(parsed_args, body),
+                    @as(*const fn (?ArgumentsMap, String) anyerror![]const CString, @ptrCast(@alignCast(target_command.c)))(parsed_args, body),
                     echo,
-                    @alignCast(@ptrCast(target_command.free)),
+                    @ptrCast(@alignCast(target_command.free)),
                 ),
                 else => unreachable,
             },
             .StringArray => switch (target_command.a) {
                 0 => handle(
                     context,
-                    @as(*const fn () anyerror![]const String, @alignCast(@ptrCast(target_command.c)))(),
+                    @as(*const fn () anyerror![]const String, @ptrCast(@alignCast(target_command.c)))(),
                     echo,
-                    @alignCast(@ptrCast(target_command.free)),
+                    @ptrCast(@alignCast(target_command.free)),
                 ),
                 1 => handle(
                     context,
-                    @as(*const fn (?ArgumentsMap) anyerror![]const String, @alignCast(@ptrCast(target_command.c)))(parsed_args),
+                    @as(*const fn (?ArgumentsMap) anyerror![]const String, @ptrCast(@alignCast(target_command.c)))(parsed_args),
                     echo,
-                    @alignCast(@ptrCast(target_command.free)),
+                    @ptrCast(@alignCast(target_command.free)),
                 ),
                 2 => handle(
                     context,
-                    @as(*const fn (?ArgumentsMap, String) anyerror![]const String, @alignCast(@ptrCast(target_command.c)))(parsed_args, body),
+                    @as(*const fn (?ArgumentsMap, String) anyerror![]const String, @ptrCast(@alignCast(target_command.c)))(parsed_args, body),
                     echo,
-                    @alignCast(@ptrCast(target_command.free)),
+                    @ptrCast(@alignCast(target_command.free)),
                 ),
                 else => unreachable,
             },
             .StatusCode => switch (target_command.a) {
                 0 => handle(
                     context,
-                    @as(*const fn () anyerror!std.http.Status, @alignCast(@ptrCast(target_command.c)))(),
+                    @as(*const fn () anyerror!std.http.Status, @ptrCast(@alignCast(target_command.c)))(),
                     echo,
-                    @alignCast(@ptrCast(target_command.free)),
+                    @ptrCast(@alignCast(target_command.free)),
                 ),
                 1 => handle(
                     context,
-                    @as(*const fn (?ArgumentsMap) anyerror!std.http.Status, @alignCast(@ptrCast(target_command.c)))(parsed_args),
+                    @as(*const fn (?ArgumentsMap) anyerror!std.http.Status, @ptrCast(@alignCast(target_command.c)))(parsed_args),
                     echo,
-                    @alignCast(@ptrCast(target_command.free)),
+                    @ptrCast(@alignCast(target_command.free)),
                 ),
                 2 => handle(
                     context,
-                    @as(*const fn (?ArgumentsMap, String) anyerror!std.http.Status, @alignCast(@ptrCast(target_command.c)))(
+                    @as(*const fn (?ArgumentsMap, String) anyerror!std.http.Status, @ptrCast(@alignCast(target_command.c)))(
                         parsed_args,
                         body,
                     ),
                     echo,
-                    @alignCast(@ptrCast(target_command.free)),
+                    @ptrCast(@alignCast(target_command.free)),
                 ),
                 else => unreachable,
             },
@@ -785,12 +785,15 @@ fn parseValue(comptime T: type, value: ?String, allocator: std.mem.Allocator) !T
     }
 }
 
-fn Result(comptime T: type) type {
+// zwanzig false positive: T is used in the returned struct (`value: T`).
+// zwanzig-disable: unused-parameter
+fn Result(T: type) type {
     return struct {
         value: T,
         arena: std.heap.ArenaAllocator,
     };
 }
+// zwanzig-enable: unused-parameter
 fn parseArgs(comptime R: type, args: ?ArgumentsMap) !Result(R) {
     var arena = std.heap.ArenaAllocator.init(common.allocator);
     const result_type = getInnerType(R);
@@ -1485,7 +1488,7 @@ pub const commands = struct {
         const to_res = to.resource orelse return error.InvalidPath;
         if (from.service != to.service) {
             return error.ContextMismatch;
-        } else if (@intFromEnum(from_res) != @intFromEnum(to_res)) { //Compare tags
+        } else if (@backingInt(from_res) != @backingInt(to_res)) { //Compare tags
             return error.TypeMismatch;
         }
         switch (from_res) {
@@ -1536,7 +1539,7 @@ pub const commands = struct {
         const now = common.milliTimestamp();
         // Used for root
         const virtual = storage.StatPayload{
-            .type = @intFromEnum(storage.FileType.Directory),
+            .type = @backingInt(storage.FileType.Directory),
             .accessed = now,
             .created = 0,
             .modified = now,

@@ -1,3 +1,6 @@
+// zwanzig false positive: `addRunArtifact` allocates the Step on the heap
+// (std.Build.Step.Run.create), so `&run.step` outlives this function.
+// zwanzig-disable: stack-escape-engine
 // Copyright (C) 2025  Ondřej Sabela
 //
 // SPDX-License-Identifier: LicenseRef-MITNC-1.1

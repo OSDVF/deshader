@@ -156,6 +156,10 @@ pub fn createEditorProvider(port: u16, options: struct { commands_uri: ?String, 
     const allocator = provider.arena.allocator();
     provider.server.handler.allowed_origins = std.BufSet.init(common.allocator);
 
+    // zwanzig false positive (store-violations-engine): `BufSet.insert`
+    // duplicates the string into its own allocator (common.allocator), so
+    // `concatOrigin` (provider arena) can be freed without dangling the set.
+    // zwanzig-disable: store-violations-engine
     inline for (.{ "localhost", "127.0.0.1" }) |origin| {
         const concatOrigin = try std.fmt.allocPrint(
             allocator,
@@ -166,6 +170,7 @@ pub fn createEditorProvider(port: u16, options: struct { commands_uri: ?String, 
         try provider.server.handler.allowed_origins.?.insert(concatOrigin);
     }
     try provider.router.tryGet("/deshader-vscode/*", Provider.DirContext.handle, .{ .data = provider.dir });
+    // zwanzig-enable: store-violations-engine
 
     const dll_path = if (builtin.optimize == .debug) try resolveSelfDllTarget(allocator) else "";
 
@@ -419,7 +424,9 @@ pub fn guiProcess(url: String, title: ZString) !void {
         defer common.allocator.free(icon);
         if (std.Io.Dir.cwd().access(common.io, icon, .{})) {
             state.view.setIcon(icon);
-        } else |_| {}
+        } else |_| {
+            // icon vanished between check and use; nothing to set
+        }
     }
 
     state.injectFunctions();

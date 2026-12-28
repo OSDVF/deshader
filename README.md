@@ -284,6 +284,26 @@ The files inside `include/` are API definitions for use in your application.
 }
 ```
 
+#### Linting
+
+Three linters are configured for this project:
+
+- **[ZLint](https://github.com/DonIsaac/zlint)** — editor-only (VS Code extension above, config in `zlint.json`).
+- **[zlinter](https://github.com/KurtWagner/zlinter)** — build-integrated analyzer (config in `build.zig`).
+- **[zwanzig](https://github.com/forketyfork/zwanzig)** — standalone analyzer (config in `.zwanzig.json`).
+
+```sh
+zig build lint           # run both build-integrated linters (zlinter + zwanzig)
+zig build lint-zlinter   # zlinter only (fails on errors; warnings are informational)
+zig build lint-zwanzig   # zwanzig only (fails on any finding, warnings included)
+```
+
+ZLint rules that overlap with zlinter are disabled in `zlint.json` to avoid duplicate
+diagnostics. Note that zlinter is currently excluded from analyzing
+`src/services/frontend.zig` (workaround in `build.zig` for an upstream crash).
+zwanzig-specific findings can be suppressed with `// zwanzig-disable-next-line: rule`
+or a bounded `// zwanzig-disable: rule` … `// zwanzig-enable: rule` block.
+
 # License
 
 Deshader is licensed under the [MIT + No Capture License (MITNC-1.1)](LICENSE.md). See [LICENSE](LICENSE.md) for more information.

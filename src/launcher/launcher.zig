@@ -194,6 +194,14 @@ pub fn main(init: std.process.Init) !u8 {
             }
         };
 
+        // Shared between the target watcher and the stdin controller thread.
+        // Declared here (in the enclosing scope, not the `positionals` block
+        // below) because the controller thread outlives that block while the
+        // editor session runs.
+        var running = true;
+        var terminate: std.Io.Condition = .init;
+        var terminate_mutex: std.Io.Mutex = .init;
+
         if (cli_args.positionals.len > 0) {
             // Find Deshader
             const deshader_lib_path = try findDeshader();
@@ -347,9 +355,7 @@ pub fn main(init: std.process.Init) !u8 {
             }
             log.info("Launched PID {d}", .{if (builtin.target.os.tag == .windows) c.GetProcessId(target.id.?) else target.id.?});
 
-            var running = true;
-            var terminate: std.Io.Condition = .init;
-            var terminate_mutex: std.Io.Mutex = .init;
+            // zwanzig-disable: stack-escape-engine
             var target_watcher = try std.Thread.spawn(.{}, struct {
                 fn spawn(ch: *std.process.Child, co: *std.Io.Condition, m: *std.Io.Mutex, r: *bool) !void {
                     _ = common.process.wailNoFailReport(common.io, ch);
@@ -360,18 +366,26 @@ pub fn main(init: std.process.Init) !u8 {
                 }
             }.spawn, .{ &target, &terminate, &terminate_mutex, &running });
 
-            defer target_watcher.detach();
+            // On error paths the watcher may still be waiting for the target
+            // (joining could hang), so detach instead.
+            errdefer target_watcher.detach();
 
             // Controller thread - allows the user to request termination or show the editor again
+            // zwanzig: process-lifetime by design - the controller stays
+            // blocked on stdin while main runs, only reads main's stack/args
+            // while main is alive, and the process exits (killing it) right
+            // after main returns.
             var controller_thread = try std.Thread.spawn(.{}, controller, .{ &terminate, &terminate_mutex, &running, cli_args });
             controller_thread.detach();
 
             // Wait for the target to finish or for the user to request termination
             terminate_mutex.lockUncancelable(common.io);
-            defer terminate_mutex.unlock(common.io);
             terminate.wait(common.io, &terminate_mutex) catch |err| switch (err) {
                 error.Canceled => unreachable,
             };
+            // Release the mutex before killing/joining so the watcher can
+            // finish: it locks the mutex right after the target exits.
+            terminate_mutex.unlock(common.io);
 
             if (running) { // If the target is still running (termination was requested), kill it
                 if (builtin.target.os.tag == .windows) {
@@ -385,6 +399,11 @@ pub fn main(init: std.process.Init) !u8 {
                     std.posix.kill(-target.id.?, std.posix.SIG.KILL) catch {};
                 }
             }
+
+            // The watcher has finished with `target`, `running`, `terminate`
+            // and `terminate_mutex` by now; join so it cannot outlive them.
+            target_watcher.join();
+            // zwanzig-enable: stack-escape-engine
         }
         if (cli_args.options.editor) {
             switch (editor_presentation) {

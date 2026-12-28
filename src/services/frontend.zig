@@ -253,7 +253,7 @@ fn programTagEvent(self: *Service, event: Shader.Program.StorageT.StoredTag.Even
             .fullPath = name,
             .nested = .tagged_root,
         } },
-        .ref = @intFromEnum(event.tag.target.ref),
+        .ref = @backingInt(event.tag.target.ref),
     }, arena);
 }
 
@@ -271,7 +271,7 @@ fn shaderTagEvent(
                 .tagged = name,
             },
         } },
-        .ref = @intFromEnum(event.tag.target.stage.ref),
+        .ref = @backingInt(event.tag.target.stage.ref),
     }, arena);
 }
 
@@ -324,7 +324,7 @@ pub fn allContexts() []*const anyopaque {
 }
 
 pub fn fromOpaque(o: *declarations.types.Service) *@This() {
-    return @alignCast(@ptrCast(o));
+    return @ptrCast(@alignCast(o));
 }
 
 pub fn runInstrumentsPhase(service: *@This(), comptime phase: std.meta.FieldEnum(Processor.Instrument), args: anytype) !void {
@@ -760,7 +760,7 @@ fn statStorage(
                 else
                     try target.stat.toPayload(.File, target.lenOr0());
                 if (target.tag != null) {
-                    payload.type = payload.type | @intFromEnum(storage.FileType.SymbolicLink);
+                    payload.type = payload.type | @backingInt(storage.FileType.SymbolicLink);
                 }
                 return payload;
             } else {
@@ -776,7 +776,7 @@ fn statStorage(
         try file[0].stat.toPayload(if (is_nesting) .Directory else .File, file[0].lenOr0());
 
     if (!locator.isUntagged()) {
-        payload.type = payload.type | @intFromEnum(storage.FileType.SymbolicLink);
+        payload.type = payload.type | @backingInt(storage.FileType.SymbolicLink);
     }
     return payload;
 }
@@ -847,7 +847,7 @@ pub const Running = struct {
         }
 
         pub fn stage(self: *const @This()) Shader.Stage.Ref {
-            return @enumFromInt(self.impl / 100);
+            return @fromBackingInt(@intCast(self.impl / 100));
         }
 
         pub fn from(serv: *const Service, ref: Shader.Stage.Ref) !@This() {
@@ -1209,7 +1209,7 @@ pub const Shader = struct {
         /// A cache for storing insturmented sources when the stage is deselected for instrumentation
         /// (so the instr. process doesn't need to be repeated)
         instrumented: ?ZString = null,
-        language: @TypeOf(SourcesPayload.language) = @enumFromInt(0),
+        language: @TypeOf(SourcesPayload.language) = @fromBackingInt(@intCast(0)),
         parts: Parts = .empty,
         program: ?*Program = null,
 
@@ -1219,7 +1219,7 @@ pub const Shader = struct {
         selected: bool = true,
         /// Instrumentation state
         state: ?*State = null,
-        stage: declarations.shaders.StageType = @enumFromInt(0),
+        stage: declarations.shaders.StageType = @fromBackingInt(@intCast(0)),
 
         /// Graphics API-dependent function that compiles the (instrumented) shader within the host application context.
         /// Defaults to glShaderSource and glCompileShader
@@ -1243,7 +1243,7 @@ pub const Shader = struct {
         }
 
         pub fn fromOpaque(stage: *declarations.types.Stage) *@This() {
-            return @alignCast(@ptrCast(stage));
+            return @ptrCast(@alignCast(stage));
         }
 
         pub fn groupDim(self: *const @This()) !Dim {
@@ -1701,7 +1701,7 @@ pub const Shader = struct {
             }
 
             pub fn fromOpaque(state: *declarations.instrumentation.State) *@This() {
-                return @alignCast(@ptrCast(state));
+                return @ptrCast(@alignCast(state));
             }
 
             pub fn toOpaque(self: *@This()) *declarations.instrumentation.State {
@@ -2124,7 +2124,7 @@ pub const Shader = struct {
     };
 
     pub const Program = struct {
-        ref: Ref = @enumFromInt(0),
+        ref: Ref = @fromBackingInt(@intCast(0)),
         tag: ?*Tag(@This()) = null,
         /// Ref and sources
         stages: StagesRefMap = .empty,
@@ -2154,7 +2154,7 @@ pub const Shader = struct {
         }
 
         pub fn fromOpaque(program: *declarations.instrumentation.Program) *@This() {
-            return @alignCast(@ptrCast(program));
+            return @ptrCast(@alignCast(program));
         }
 
         /// Instruments all shader stages of the program.
@@ -2716,7 +2716,7 @@ pub const Shader = struct {
 //
 
 pub fn stageCreateUntagged(service: *Service, payload: declarations.shaders.StagePayload) !void {
-    const stage: *Shader.Stage = try service.Shaders.createUntagged(@enumFromInt(payload.ref), payload.count);
+    const stage: *Shader.Stage = try service.Shaders.createUntagged(@fromBackingInt(@intCast(payload.ref)), payload.count);
     if (payload.sources) |s| {
         const lengths = if (payload.lengths) |l| l[0..payload.count] else blk: {
             const lens = try service.allocator.alloc(usize, payload.count);
@@ -2739,13 +2739,13 @@ pub fn stageCreateUntagged(service: *Service, payload: declarations.shaders.Stag
     stage.currentSourceHost = payload.currentSource;
     stage.language = payload.language;
     stage.saveHost = payload.save;
-    stage.ref = @enumFromInt(payload.ref);
+    stage.ref = @fromBackingInt(@intCast(payload.ref));
 }
 
 /// Replace shader's source code
 /// If `replace` is false and the source already exists, error is returned
 pub fn stageSource(service: *Service, sources: declarations.shaders.StagePayload, replace: bool) !void {
-    if (service.Shaders.all.get(@enumFromInt(sources.ref))) |stage| {
+    if (service.Shaders.all.get(@fromBackingInt(@intCast(sources.ref)))) |stage| {
         if (stage.parts.items.len != sources.count) {
             try stage.parts.resize(stage.allocator, sources.count);
         }
@@ -2978,9 +2978,9 @@ pub fn setSource(service: *Service, part: *Shader.SourcePart, new: String, optio
 
 /// With sources
 pub fn programCreateUntagged(service: *Service, program: declarations.shaders.ProgramPayload) !void {
-    const new = try service.Programs.createUntagged(@enumFromInt(program.ref));
+    const new = try service.Programs.createUntagged(@fromBackingInt(@intCast(program.ref)));
     new.* = Shader.Program{
-        .ref = @enumFromInt(program.ref),
+        .ref = @fromBackingInt(@intCast(program.ref)),
         .context = program.context,
         .link = program.link,
         .stat = storage.Stat.now(),
@@ -2989,7 +2989,7 @@ pub fn programCreateUntagged(service: *Service, program: declarations.shaders.Pr
     if (program.shaders) |shaders| {
         std.debug.assert(program.count > 0);
         for (shaders[0..program.count]) |shader| {
-            try service.programAttachStage(@enumFromInt(program.ref), @enumFromInt(shader));
+            try service.programAttachStage(@fromBackingInt(@intCast(program.ref)), @fromBackingInt(@intCast(shader)));
         }
     }
 }
@@ -3136,10 +3136,12 @@ pub const default_instruments = blk: {
     };
 };
 
-fn RefMixin(comptime T: type, comptime prefix: String) type {
+// zwanzig false positive: T is used in the returned struct (e.g. `self: T`).
+// zwanzig-disable: unused-parameter
+fn RefMixin(T: type, comptime prefix: String) type {
     return struct {
         pub fn toInt(self: T) declarations.types.PlatformRef {
-            return @intFromEnum(self);
+            return @backingInt(self);
         }
         pub fn cast(self: T, comptime U: type) U {
             return @intCast(self.toInt());
@@ -3150,7 +3152,8 @@ fn RefMixin(comptime T: type, comptime prefix: String) type {
             _: std.fmt.FormatOptions,
             writer: anytype,
         ) !void {
-            try writer.print(prefix ++ "{x}", .{@intFromEnum(self)});
+            try writer.print(prefix ++ "{x}", .{@backingInt(self)});
         }
     };
 }
+// zwanzig-enable: unused-parameter
