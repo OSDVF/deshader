@@ -1,0 +1,48 @@
+#!/bin/sh
+# Pre-commit hook: runs `zig fmt --check`, zlint (editor parity) and the
+# project lint step (`zig build lint` = zlinter + zwanzig).
+#
+# Enable once per clone:  git config core.hooksPath .githooks
+# Skip a single commit:   SKIP_LINT=1 git commit ...
+
+set -e
+cd "$(git rev-parse --show-toplevel)"
+
+if [ "${SKIP_LINT:-}" = "1" ]; then
+    echo "pre-commit: lint skipped (SKIP_LINT=1)"
+    exit 0
+fi
+
+# The linters are Zig 0.17 programs that write stdout with
+# pwritev(fd, ..., 0) when it is seekable, clobbering a log redirected
+# to a file from byte 0.  Run them with stdout on a pipe (they fall
+# back to plain write() on ESPIPE) while preserving their exit status.
+run_piped() {
+    rcfile=$(mktemp) || return 1
+    { set +e; "$@"; echo "$?" >"$rcfile"; } | cat
+    rc=$(cat "$rcfile")
+    rm -f "$rcfile"
+    [ -n "$rc" ] || return 1
+    return "$rc"
+}
+
+echo "pre-commit: zig fmt --check..."
+git ls-files -z '*.zig' '*.zon' | run_piped xargs -0 -r zig fmt --check
+
+# zlint may live outside the PATH that GUI git clients (e.g. VS Code) inherit.
+if command -v zlint >/dev/null 2>&1; then
+    ZLINT=zlint
+elif [ -x "$HOME/.local/bin/zlint" ]; then
+    ZLINT="$HOME/.local/bin/zlint"
+else
+    echo "pre-commit: error: zlint not found on PATH nor in ~/.local/bin" >&2
+    exit 1
+fi
+
+echo "pre-commit: zlint..."
+git ls-files -z '*.zig' | run_piped xargs -0 -r "$ZLINT"
+
+echo "pre-commit: zig build lint (zlinter + zwanzig)..."
+run_piped zig build lint
+
+echo "pre-commit: lint passed"

@@ -160,7 +160,7 @@ pub fn responses(channels: *Processor.ProgramChannels) ?*Responses {
 
 fn guarded(processor: *Processor) !*Guarded {
     const gop = try processor.scratchVar(id, Guarded, Guarded.empty);
-    return @alignCast(@ptrCast(gop.value_ptr));
+    return @ptrCast(@alignCast(gop.value_ptr));
 }
 
 //
@@ -283,7 +283,7 @@ fn checkAndHit(
         "{s}{s}({d}, " ++ (if (cond.len > 0) cond ++ "," else "") ++ ret ++ ")",
         .{
             step_identifier, if (cond.len > 0) step_if else "", step_id + 1,
-                // step hit records are 1-based, 0 is reserved for no hit
+            // step hit records are 1-based, 0 is reserved for no hit
         } ++ cond_args ++ ret_args,
     );
 }

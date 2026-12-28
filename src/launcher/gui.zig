@@ -87,7 +87,7 @@ pub fn getProductJson(allocator: std.mem.Allocator, https: bool, srv_authority: 
 
 /// Inserts correct authorities into product.json
 fn productJsonHandler(_: *Provider.WrappedHandler, req: *httpz.Request, res: *httpz.Response) !void {
-    const commands_url: [*:0]const u8 = @alignCast(@ptrCast(req.route_data));
+    const commands_url: [*:0]const u8 = @ptrCast(@alignCast(req.route_data));
     // Generate product.json according to current settings
     const srv_authority = req.header("Host") orelse "127.0.0.1:" ++ common.default_editor_port;
     const product_config = try getProductJson(res.arena, false, srv_authority, if (commands_url[0] != 0)
@@ -375,7 +375,9 @@ pub fn editorWait() !void {
     if (gui_process) |*p| {
         if (builtin.os.tag == .windows) {
             gui_mutex.lockUncancelable(common.io);
-            gui_shutdown.wait(common.io, &gui_mutex) catch |err| switch (err) { error.Canceled => unreachable };
+            gui_shutdown.wait(common.io, &gui_mutex) catch |err| switch (err) {
+                error.Canceled => unreachable,
+            };
             gui_mutex.unlock(common.io);
         } else {
             _ = common.process.wailNoFailReport(common.io, p);
@@ -518,7 +520,7 @@ fn terminate(_: *Provider.WrappedHandler, _: *httpz.Request, _: *httpz.Response)
 
 fn reject(res: *httpz.Response, err: anytype) !void {
     res.header("Content-Type", "text/plain");
-    res.status = @intFromEnum(std.http.Status.bad_request);
+    res.status = @backingInt(std.http.Status.bad_request);
 
     var w = res.writer();
     if (@typeInfo(@TypeOf(err)) == .error_set) {

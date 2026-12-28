@@ -114,9 +114,9 @@ pub fn glDebugMessageCallback(
     };
     const severity_string = switch (severity) {
         gl.DEBUG_SEVERITY_HIGH => "High",
-        gl.DEBUG_SEVERITY_MEDIUM => if (@intFromEnum(Severity.medium) >= @intFromEnum(gl_severity)) "Medium" else return,
-        gl.DEBUG_SEVERITY_LOW => if (@intFromEnum(Severity.low) >= @intFromEnum(gl_severity)) "Low" else return,
-        gl.DEBUG_SEVERITY_NOTIFICATION => if (@intFromEnum(Severity.notification) >= @intFromEnum(gl_severity)) "Notification" else return,
+        gl.DEBUG_SEVERITY_MEDIUM => if (@backingInt(Severity.medium) >= @backingInt(gl_severity)) "Medium" else return,
+        gl.DEBUG_SEVERITY_LOW => if (@backingInt(Severity.low) >= @backingInt(gl_severity)) "Low" else return,
+        gl.DEBUG_SEVERITY_NOTIFICATION => if (@backingInt(Severity.notification) >= @backingInt(gl_severity)) "Notification" else return,
         else => unreachable,
     };
     log.debug("{d}: {s} {s} {s} {s}\n", .{ id, source_string, typ_string, severity_string, message }); // TODO use debug build of OpenGL

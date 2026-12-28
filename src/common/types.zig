@@ -1,4 +1,3 @@
-
 pub fn convert(from: anytype, to: anytype) @TypeOf(to) {
     var result = to;
     inline for (@typeInfo(@TypeOf(from)).@"struct".field_names) |field_name| {

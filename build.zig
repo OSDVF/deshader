@@ -1083,7 +1083,7 @@ pub fn build(b: *std.Build) !void {
         // pedantic per-directory tweaks live in `zlinter.zon` files.
         var lint_builder = zlinter.builder(b, .{ .optimize = .ReleaseSafe });
         inline for (@typeInfo(zlinter.BuiltinLintRule).@"enum".field_values) |rule_value| {
-            const rule: zlinter.BuiltinLintRule = @enumFromInt(rule_value);
+            const rule: zlinter.BuiltinLintRule = @fromBackingInt(@intCast(rule_value));
             lint_builder.addRule(.{ .builtin = rule }, switch (rule) {
                 // Project style: struct fields snake_case except DAP/GL mirror
                 // structs (debug.zig, gl.zig) which keep their wire format ->
@@ -1129,7 +1129,7 @@ pub fn build(b: *std.Build) !void {
         }
         lint_builder.addPaths(.{
             .include_dirs = &.{ b.path("src"), b.path("examples"), b.path("bootstrap") },
-            .include_files = &.{ b.path("build.zig") },
+            .include_files = &.{b.path("build.zig")},
             // WORKAROUND: zlinter (0.17.x, commit 13c9aa9) crashes with a
             // stack overflow (infinite recursion in DeclStore.resolveExprDecl/
             // resolveMemberDecl) when resolving the `ShaderDir`/`ProgramDir`

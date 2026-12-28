@@ -55,7 +55,7 @@ pub fn set(name: String, value: String) void {
     } else {
         const result: isize = c.setenv(with_sentinel_name, with_sentinel_value, 1);
         if (result != 0) {
-            log.err("Failed to set env {s}={s}: {s}", .{ name, value, c.strerror(@intFromEnum(std.posix.errno(result))) });
+            log.err("Failed to set env {s}={s}: {s}", .{ name, value, c.strerror(@backingInt(std.posix.errno(result))) });
         }
     }
     env.put(name, value) catch |err| {
@@ -77,7 +77,7 @@ pub fn remove(name: String) void {
     } else {
         const result = c.unsetenv(with_sentinel_name);
         if (result != 0) {
-            log.err("Failed to remove env {s}: {s}", .{ name, c.strerror(@intFromEnum(std.posix.errno(result))) });
+            log.err("Failed to remove env {s}: {s}", .{ name, c.strerror(@backingInt(std.posix.errno(result))) });
         }
     }
     _ = env.swapRemove(name);

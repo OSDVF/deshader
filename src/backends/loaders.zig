@@ -287,7 +287,7 @@ const INTERPOSE = if (builtin.os.tag != .windows) extern struct {
         // Check for initialization
         if (APIs.originalDlopen == null) {
             if (common.C.dlsym) |dlsym_found|
-                APIs.originalDlopen = @alignCast(@ptrCast(dlsym_found(c.RTLD_NEXT, "dlopen")))
+                APIs.originalDlopen = @ptrCast(@alignCast(dlsym_found(c.RTLD_NEXT, "dlopen")))
             else {
                 log.err("Didn't link to dlsym", .{});
                 return null;

@@ -28,7 +28,7 @@ pub fn isNative(t: std.Target) bool {
 pub fn targetToVcpkgTriplet(a: std.mem.Allocator, t: std.Target) !String {
     const native = isNative(t);
     return try std.mem.concat(a, u8, &.{
-        archToVcpkg(t.cpu.arch), "-",
+        archToVcpkg(t.cpu.arch),                             "-",
         switch (t.os.tag) {
             .windows => "windows",
             .macos => "osx",

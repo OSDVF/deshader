@@ -173,7 +173,7 @@ const ContextState = struct {
 
         for (s.replacement_attachment_textures) |t| {
             if (t != 0) {
-                gl.DeleteTextures(1, @constCast(@ptrCast(&t)));
+                gl.DeleteTextures(1, @ptrCast(@constCast(&t)));
             }
         }
         {
@@ -220,7 +220,7 @@ const Response = enum { ContextFree };
 var state: std.HashMapUnmanaged(*const frontend.BackendContext, ContextState, common.AddressContext(*const frontend.BackendContext), 80) = .empty;
 var waiter = common.Waiter(Request, Response){};
 /// The initial value is useful for comparing agains a different thread's service/context
-const no_service: *frontend = @constCast(@alignCast(@ptrCast(&null)));
+const no_service: *frontend = @ptrCast(@alignCast(@constCast(&null)));
 /// The global service instance which belongs to currently selected context.
 // SAFETY: assigned after a context is selected.
 pub threadlocal var current: *frontend = no_service;
@@ -237,10 +237,10 @@ const actions = struct {
                 d.* = try common.allocator.dupe(u8, path[0..realLength(if (lengths) |l| l[i] else -1, path)]);
             }
 
-            try c_state.search_paths.put(common.allocator, @enumFromInt(shader), paths_d);
+            try c_state.search_paths.put(common.allocator, @fromBackingInt(@intCast(shader)), paths_d);
         } else {
             // Free the paths
-            if (c_state.search_paths.fetchRemove(@enumFromInt(shader))) |kv| {
+            if (c_state.search_paths.fetchRemove(@fromBackingInt(@intCast(shader)))) |kv| {
                 for (kv.value) |v| {
                     common.allocator.free(v);
                 }
@@ -1087,7 +1087,7 @@ fn dispatchDebugCompute(
     gl.GetIntegerv(gl.CURRENT_PROGRAM, @ptrCast(&program_ref)); // GL API is stupid and uses GLint for GLuint
 
     if (program_ref != 0) blk: {
-        if (current.Programs.all.get(@enumFromInt(program_ref))) |program| {
+        if (current.Programs.all.get(@fromBackingInt(@intCast(program_ref)))) |program| {
             var general_params = getGeneralParams(program_ref) catch |err| {
                 log.err("Failed to get general params for dispatch call {} at {?}", .{ err, @errorReturnTrace() });
                 break :blk;
@@ -1119,7 +1119,7 @@ fn dispatchDebugDraw(
     gl.GetIntegerv(gl.CURRENT_PROGRAM, @ptrCast(&program_ref)); // GL API is stupid and uses GLint for GLuint
 
     if (program_ref != 0) blk: {
-        if (current.Programs.all.get(@enumFromInt(program_ref))) |program| {
+        if (current.Programs.all.get(@fromBackingInt(@intCast(program_ref)))) |program| {
             var context_params = getContextParams(program) catch |err| {
                 log.err("Failed to get general params for dispatch call {} at {?}", .{ err, @errorReturnTrace() });
                 break :blk;
@@ -2736,7 +2736,7 @@ pub export fn glBindBufferBase(target: gl.@"enum", index: gl.uint, buffer: gl.ui
 
     gl.BindBufferBase(target, index, buffer);
     if (gl.GetError() == gl.NO_ERROR) {
-        updateBufferIndexInfo(@enumFromInt(target), .{ .buffer = buffer, .index = index });
+        updateBufferIndexInfo(@fromBackingInt(@intCast(target)), .{ .buffer = buffer, .index = index });
     }
 }
 
@@ -2748,7 +2748,7 @@ pub export fn glBindBufferRange(target: gl.@"enum", index: gl.uint, buffer: gl.u
 
     gl.BindBufferRange(target, index, buffer, offset, size);
     if (gl.GetError() == gl.NO_ERROR) {
-        updateBufferIndexInfo(@enumFromInt(target), .{ .buffer = buffer, .index = index });
+        updateBufferIndexInfo(@fromBackingInt(@intCast(target)), .{ .buffer = buffer, .index = index });
     }
 }
 
@@ -2760,11 +2760,11 @@ pub export fn glCreateShader(stage: gl.@"enum") callconv(.c) gl.uint {
 
     const new_platform_source = gl.CreateShader(stage);
 
-    const ref: frontend.Shader.Stage.Ref = @enumFromInt(new_platform_source);
+    const ref: frontend.Shader.Stage.Ref = @fromBackingInt(@intCast(new_platform_source));
     if (current.Shaders.appendUntagged(ref)) |new| {
         if (new.new) {
             new.container.ref = ref;
-            new.container.stage = @enumFromInt(stage);
+            new.container.stage = @fromBackingInt(@intCast(stage));
             new.container.compileHost = defaultCompileShader;
             new.container.currentSourceHost = defaultGetCurrentSource;
             new.container.context = current;
@@ -2784,7 +2784,7 @@ pub export fn glCreateShaderProgramv(stage: gl.@"enum", count: gl.sizei, sources
         return 0;
     }
 
-    const source_type: decls.shaders.StageType = @enumFromInt(stage);
+    const source_type: decls.shaders.StageType = @fromBackingInt(@intCast(stage));
     const new_platform_program = gl.CreateShaderProgramv(stage, count, sources);
     const new_platform_sources = common.allocator.alloc(gl.uint, @intCast(count)) catch |err| {
         log.err("Failed to allocate memory for shader sources: {any}", .{err});
@@ -2863,7 +2863,7 @@ pub export fn glAttachShader(program: gl.uint, shader: gl.uint) callconv(.c) voi
         return;
     }
 
-    current.programAttachStage(@enumFromInt(program), @enumFromInt(shader)) catch |err| {
+    current.programAttachStage(@fromBackingInt(@intCast(program)), @fromBackingInt(@intCast(shader))) catch |err| {
         log.err("Failed to attach shader {x} to program {x}: {any}", .{ shader, program, err });
     };
 
@@ -2889,7 +2889,7 @@ pub export fn glDetachShader(program: gl.uint, shader: gl.uint) callconv(.c) voi
         return;
     }
 
-    current.programDetachStage(@enumFromInt(program), @enumFromInt(shader)) catch |err| {
+    current.programDetachStage(@fromBackingInt(@intCast(program)), @fromBackingInt(@intCast(shader))) catch |err| {
         log.err("Failed to detach shader {x} from program {x}: {any}", .{ shader, program, err });
     };
 
@@ -3570,10 +3570,10 @@ pub export fn glObjectLabel(identifier: gl.@"enum", name: gl.uint, length: gl.si
     if (label == null) {
         // Then the tag is meant to be removed.
         switch (identifier) {
-            gl.PROGRAM => current.Programs.untagIndex(@enumFromInt(name), 0) catch |err| {
+            gl.PROGRAM => current.Programs.untagIndex(@fromBackingInt(@intCast(name)), 0) catch |err| {
                 log.warn("Failed to remove tag for program {x}: {any}", .{ name, err });
             },
-            gl.SHADER => current.Shaders.untagAll(@enumFromInt(name)) catch |err| {
+            gl.SHADER => current.Shaders.untagAll(@fromBackingInt(@intCast(name))) catch |err| {
                 log.warn("Failed to remove all tags for shader {x}: {any}", .{ name, err });
             },
             else => {}, // TODO support other objects?
@@ -3605,15 +3605,15 @@ pub export fn glObjectLabel(identifier: gl.@"enum", name: gl.uint, length: gl.si
                             log.err("Failed to parse tag {s} for shader {x}", .{ current_p, name });
                             continue;
                         }
-                        _ = current.Shaders.assignTag(@enumFromInt(name), index, tag.?, behavior) catch |err|
+                        _ = current.Shaders.assignTag(@fromBackingInt(@intCast(name)), index, tag.?, behavior) catch |err|
                             errors.tag(label.?[0..real_length], name, index, err);
                     }
                 } else {
-                    _ = current.Shaders.assignTag(@enumFromInt(name), 0, label.?[0..real_length], .Error) catch |err|
+                    _ = current.Shaders.assignTag(@fromBackingInt(@intCast(name)), 0, label.?[0..real_length], .Error) catch |err|
                         errors.tag(label.?[0..real_length], name, 0, err);
                 }
             },
-            gl.PROGRAM => _ = current.Programs.assignTag(@enumFromInt(name), 0, label.?[0..real_length], .Error) catch |err|
+            gl.PROGRAM => _ = current.Programs.assignTag(@fromBackingInt(@intCast(name)), 0, label.?[0..real_length], .Error) catch |err|
                 errors.tag(label.?[0..real_length], name, 0, err),
             else => {}, // TODO support other objects?
         }
@@ -3646,7 +3646,7 @@ pub export fn glGetObjectLabel(_identifier: gl.@"enum", _name: gl.uint, _size: g
 }
 
 fn hardCast(comptime T: type, val: anytype) T {
-    return @as(T, @alignCast(@ptrCast(@constCast(val))));
+    return @as(T, @ptrCast(@alignCast(@constCast(val))));
 }
 
 fn namedStringSourceAlloc(_: *decls.types.Service, _: ?*anyopaque, _: usize, path: ?CString, length: usize) callconv(.c) ?CString {
@@ -3741,7 +3741,7 @@ pub export fn glDebugMessageInsert(
                 }
             },
             ids.COMMAND_VERSION => {
-                main.deshaderVersion(@constCast(@alignCast(@ptrCast(buf))));
+                main.deshaderVersion(@ptrCast(@alignCast(@constCast(buf))));
             },
             else => {},
         }
@@ -4288,7 +4288,7 @@ const default_instrument_clients = blk: {
 fn ErrorWrapper(comptime InstrumentClient: anytype) type {
     return struct {
         pub fn onBeforeDraw(service: *decls.types.Service, instrumentation: decls.instrumentation.Result) usize {
-            InstrumentClient.onBeforeDraw(@alignCast(@ptrCast(service)), instrumentation) catch |err| {
+            InstrumentClient.onBeforeDraw(@ptrCast(@alignCast(service)), instrumentation) catch |err| {
                 log.err("Failed onBeforeDraw callback for instrument {s}: {} at {?}", .{ @typeName(InstrumentClient), err, @errorReturnTrace() });
                 return @intFromError(err);
             };
@@ -4302,10 +4302,10 @@ fn ErrorWrapper(comptime InstrumentClient: anytype) type {
             platform: *const decls.instrumentation.Platform,
         ) usize {
             InstrumentClient.onResult(
-                @alignCast(@ptrCast(service)),
+                @ptrCast(@alignCast(service)),
                 instrumentation,
-                @alignCast(@ptrCast(readbacks)),
-                @alignCast(@ptrCast(platform)),
+                @ptrCast(@alignCast(readbacks)),
+                @ptrCast(@alignCast(platform)),
             ) catch |err| {
                 log.err("Failed onResult callback for instrument {s}: {} at {?}", .{ @typeName(InstrumentClient), err, @errorReturnTrace() });
                 return @intFromError(err);
@@ -4313,7 +4313,7 @@ fn ErrorWrapper(comptime InstrumentClient: anytype) type {
             return 0;
         }
         pub fn onRestore(service: *decls.types.Service, program: *frontend.Shader.Program) usize {
-            InstrumentClient.onRestore(@alignCast(@ptrCast(service)), program.toOpaque()) catch |err| {
+            InstrumentClient.onRestore(@ptrCast(@alignCast(service)), program.toOpaque()) catch |err| {
                 log.err("Failed onRestore callback for instrument {s}: {} at {?}", .{ @typeName(InstrumentClient), err, @errorReturnTrace() });
                 return @intFromError(err);
             };

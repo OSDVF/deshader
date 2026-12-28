@@ -403,7 +403,7 @@ pub fn Storage(comptime config: struct { stored: type, nested: type, container: 
         }
 
         fn isRoot(ref_or_root: Stored.Ref) bool {
-            return (@hasField(Stored.Ref, "root") and ref_or_root == .root) or @intFromEnum(ref_or_root) == 0;
+            return (@hasField(Stored.Ref, "root") and ref_or_root == .root) or @backingInt(ref_or_root) == 0;
         }
 
         fn getRef(stored: *const Stored) Stored.Ref {
@@ -737,7 +737,7 @@ pub fn Storage(comptime config: struct { stored: type, nested: type, container: 
                     const ptr = self.all.get(combined.ref) orelse return Error.TargetNotFound;
                     const s = ptr.parts.items[combined.part].stat;
                     return StatPayload{
-                        .type = @intFromEnum(FileType.File),
+                        .type = @backingInt(FileType.File),
                         .accessed = s.accessed,
                         .created = s.created,
                         .modified = s.modified,
@@ -749,7 +749,7 @@ pub fn Storage(comptime config: struct { stored: type, nested: type, container: 
                     if (ptr.content == .Dir) {
                         const dir = ptr.content.Dir;
                         return StatPayload{
-                            .type = @intFromEnum(FileType.Directory),
+                            .type = @backingInt(FileType.Directory),
                             .accessed = dir.stat.accessed,
                             .created = dir.stat.created,
                             .modified = dir.stat.modified,
@@ -759,7 +759,7 @@ pub fn Storage(comptime config: struct { stored: type, nested: type, container: 
                         const s = ptr.content.Tag.target.stat;
                         return StatPayload{
                             .type = //TODO symlinks
-                            @intFromEnum(FileType.File),
+                            @backingInt(FileType.File),
                             .accessed = s.accessed,
                             .created = s.created,
                             .modified = s.modified,
@@ -768,7 +768,7 @@ pub fn Storage(comptime config: struct { stored: type, nested: type, container: 
                     } else if (ptr.content == .Nested) {
                         if (ptr.content.Nested.nested) |n| {
                             return StatPayload{
-                                .type = @intFromEnum(FileType.File),
+                                .type = @backingInt(FileType.File),
                                 .accessed = n.stat.accessed,
                                 .created = n.stat.created,
                                 .modified = n.stat.modified,
@@ -777,7 +777,7 @@ pub fn Storage(comptime config: struct { stored: type, nested: type, container: 
                         } else {
                             const now = Stat.now();
                             return StatPayload{
-                                .type = @intFromEnum(FileType.Directory),
+                                .type = @backingInt(FileType.Directory),
                                 .accessed = now.accessed,
                                 .created = now.created,
                                 .modified = now.modified,
@@ -1062,7 +1062,7 @@ pub const Stat = struct {
     }
     pub fn toPayload(self: @This(), @"type": FileType, size: usize) !StatPayload {
         return StatPayload{
-            .type = @intFromEnum(@"type"),
+            .type = @backingInt(@"type"),
             .accessed = self.accessed,
             .created = self.created,
             .modified = self.modified,
@@ -1085,7 +1085,7 @@ pub const Permissions = enum(u8) {
 
     pub fn jsonStringify(self: @This(), jw: anytype) !void {
         // write as number
-        try jw.write(@intFromEnum(self));
+        try jw.write(@backingInt(self));
     }
 };
 
@@ -1101,7 +1101,7 @@ pub const StatPayload = struct {
     stat: StatMixin(@This()) = .{},
 
     pub const empty_readonly = @This(){
-        .type = @intFromEnum(FileType.Unknown),
+        .type = @backingInt(FileType.Unknown),
         .accessed = 0,
         .created = 0,
         .modified = 0,
@@ -1114,7 +1114,7 @@ pub const StatPayload = struct {
         // `windows.FILE_ATTRIBUTE_READONLY` constant that was removed from std.
         // Use the new `FILE.ATTRIBUTE` bitfield instead.
         const read_only = if (@hasDecl(@TypeOf(physical.permissions), "toAttributes"))
-            @as(std.os.windows.FILE.ATTRIBUTE, @bitCast(@intFromEnum(physical.permissions))).READONLY
+            @as(std.os.windows.FILE.ATTRIBUTE, @bitCast(@backingInt(physical.permissions))).READONLY
         else
             physical.permissions.readOnly();
         return StatPayload{
@@ -1122,7 +1122,7 @@ pub const StatPayload = struct {
             .modified = physical.mtime.toMicroseconds(),
             .created = physical.ctime.toMicroseconds(),
             .permissions = if (read_only) Permissions.ReadOnly else Permissions.ReadWrite,
-            .type = @intFromEnum(file_type),
+            .type = @backingInt(file_type),
             .size = @intCast(physical.size),
         };
     }
@@ -1468,22 +1468,22 @@ pub fn Locator(comptime T: type) type {
             ref: T.Ref,
             part: usize,
 
-            pub const root = @This(){ .ref = if (@hasDecl(T.Ref, "root")) .root else @enumFromInt(0), .part = 0 };
+            pub const root = @This(){ .ref = if (@hasDecl(T.Ref, "root")) .root else @fromBackingInt(@intCast(0)), .part = 0 };
             pub fn isRoot(self: @This()) bool {
                 return self.part == root.part and self.ref == root.ref;
             }
             pub fn parse(combined: String) Error!PartRef {
                 var parts = std.mem.splitScalar(u8, combined, SEPARATOR);
                 return PartRef{
-                    .ref = @enumFromInt(std.fmt.parseUnsigned(usize, parts.next() orelse
-                        return Error.InvalidPath, 16) catch |e| return if (e == std.fmt.ParseIntError.InvalidCharacter) Error.InvalidPath else e),
+                    .ref = @fromBackingInt(@intCast(std.fmt.parseUnsigned(usize, parts.next() orelse
+                        return Error.InvalidPath, 16) catch |e| return if (e == std.fmt.ParseIntError.InvalidCharacter) Error.InvalidPath else e)),
                     .part = std.fmt.parseUnsigned(usize, parts.next() orelse
                         return Error.InvalidPath, 16) catch |e| return if (e == std.fmt.ParseIntError.InvalidCharacter) Error.InvalidPath else e,
                 };
             }
 
             pub fn format(value: @This(), comptime _: []const u8, _: std.fmt.FormatOptions, writer: anytype) !void {
-                return writer.print("{x}_{x}", .{ @intFromEnum(value.ref), value.part });
+                return writer.print("{x}_{x}", .{ @backingInt(value.ref), value.part });
             }
         };
 

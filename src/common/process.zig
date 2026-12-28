@@ -69,7 +69,7 @@ pub fn getSelfThreadName(io: std.Io, allocator: std.mem.Allocator) !String {
         else
             try std.posix.prctl(std.posix.PR.GET_NAME, .{@intFromPtr(&result_buffer)});
 
-        switch (@as(std.c.E, @enumFromInt(err))) {
+        switch (@as(std.c.E, @fromBackingInt(@intCast(err)))) {
             .SUCCESS => return allocator.dupe(u8, result_buffer[0..(std.mem.indexOfScalar(u8, &result_buffer, 0) orelse 0) :0]),
             .RANGE => unreachable,
             else => |e| return std.posix.unexpectedErrno(e),

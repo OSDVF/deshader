@@ -288,7 +288,7 @@ The files inside `include/` are API definitions for use in your application.
 
 Three linters are configured for this project:
 
-- **[ZLint](https://github.com/DonIsaac/zlint)** — editor-only (VS Code extension above, config in `zlint.json`).
+- **[ZLint](https://github.com/DonIsaac/zlint)** — editor (VS Code extension above) and the pre-commit hook; config in `zlint.json`.
 - **[zlinter](https://github.com/KurtWagner/zlinter)** — build-integrated analyzer (config in `build.zig`).
 - **[zwanzig](https://github.com/forketyfork/zwanzig)** — standalone analyzer (config in `.zwanzig.json`).
 
@@ -303,6 +303,17 @@ diagnostics. Note that zlinter is currently excluded from analyzing
 `src/services/frontend.zig` (workaround in `build.zig` for an upstream crash).
 zwanzig-specific findings can be suppressed with `// zwanzig-disable-next-line: rule`
 or a bounded `// zwanzig-disable: rule` … `// zwanzig-enable: rule` block.
+
+#### Pre-commit hook
+
+`.githooks/pre-commit` runs `zig fmt --check`, zlint and `zig build lint` before every
+commit. Enable it once per clone:
+
+```sh
+git config core.hooksPath .githooks
+```
+
+To bypass the hook for a single commit: `SKIP_LINT=1 git commit ...`.
 
 # License
 

@@ -96,7 +96,7 @@ fn addSourceBreakpoint(
     const hit_condition = options.hit_condition;
     const log_message = options.log_message;
     const result = try frontend.fromOpaque(service).addBreakpoint(
-        frontend.ResourceLocator.fromSourceRef(@enumFromInt(ref), part),
+        frontend.ResourceLocator.fromSourceRef(@fromBackingInt(@intCast(ref)), part),
         debug.SourceBreakpoint{
             .line = line,
             .column = if (column != 0) column else null,
@@ -122,7 +122,7 @@ fn addSourceBreakpoint(
 }
 
 pub export fn deshaderClearSourceBreakpoints(service: *Service, ref: u64, part: usize) callconv(.c) void {
-    frontend.fromOpaque(service).clearBreakpoints(frontend.ResourceLocator.fromSourceRef(@enumFromInt(ref), part)) catch |err| {
+    frontend.fromOpaque(service).clearBreakpoints(frontend.ResourceLocator.fromSourceRef(@fromBackingInt(@intCast(ref)), part)) catch |err| {
         log.err(err_format, .{ @src().fn_name, err });
         if (@errorReturnTrace()) |trace|
             std.debug.dumpErrorReturnTrace(trace);
@@ -130,7 +130,7 @@ pub export fn deshaderClearSourceBreakpoints(service: *Service, ref: u64, part: 
 }
 
 pub export fn deshaderClearStageBreakpoints(service: *Service, ref: u64) callconv(.c) void {
-    frontend.fromOpaque(service).clearStageBreakpoints(frontend.ResourceLocator.fromSourceRef(@enumFromInt(ref), 0)) catch |err| {
+    frontend.fromOpaque(service).clearStageBreakpoints(frontend.ResourceLocator.fromSourceRef(@fromBackingInt(@intCast(ref)), 0)) catch |err| {
         log.err(err_format, .{ @src().fn_name, err });
         if (@errorReturnTrace()) |trace|
             std.debug.dumpErrorReturnTrace(trace);
@@ -197,7 +197,7 @@ pub export fn deshaderListProgramsUntagged(
 ) callconv(.c) ?[*]const [*:0]const u8 {
     const result = backends.gl.current.Programs.listUntagged(
         common.allocator,
-        @enumFromInt(ref_or_root),
+        @fromBackingInt(@intCast(ref_or_root)),
         meta,
         if (nested_postfix) |n| std.mem.span(n) else null,
         null,
@@ -214,7 +214,7 @@ pub export fn deshaderListSourcesUntagged(
 ) callconv(.c) ?[*]const [*:0]const u8 {
     const result = backends.gl.current.Shaders.listUntagged(
         common.allocator,
-        @enumFromInt(ref_or_root),
+        @fromBackingInt(@intCast(ref_or_root)),
         meta,
         if (nested_postfix) |n| std.mem.span(n) else null,
         null,
@@ -224,7 +224,7 @@ pub export fn deshaderListSourcesUntagged(
 }
 
 pub export fn deshaderRemoveBreakpoint(service: *Service, ref: u64, part: usize, id: usize) callconv(.c) void {
-    frontend.fromOpaque(service).removeBreakpoint(frontend.ResourceLocator.fromSourceRef(@enumFromInt(ref), part), id) catch |err| {
+    frontend.fromOpaque(service).removeBreakpoint(frontend.ResourceLocator.fromSourceRef(@fromBackingInt(@intCast(ref)), part), id) catch |err| {
         log.err(err_format, .{ @src().fn_name, err });
         if (@errorReturnTrace()) |trace|
             std.debug.dumpErrorReturnTrace(trace);
@@ -243,7 +243,7 @@ pub export fn deshaderUntag(path: [*:0]const u8, dir: bool) callconv(.c) usize {
 }
 
 pub export fn deshaderRemoveStage(ref: u64) callconv(.c) usize {
-    backends.gl.current.Shaders.remove(@enumFromInt(ref)) catch |err| {
+    backends.gl.current.Shaders.remove(@fromBackingInt(@intCast(ref))) catch |err| {
         log.err(err_format, .{ @src().fn_name, err });
         if (@errorReturnTrace()) |trace|
             std.debug.dumpErrorReturnTrace(trace);
@@ -263,7 +263,7 @@ pub export fn deshaderReturnServiceGL() callconv(.c) void {
 ///
 /// Alternatively, glNamedStringARB or glObjectLabel can be used to tag shaders.
 pub export fn deshaderTag(ref: u64, part_index: usize, path: [*:0]const u8, if_exists: ExistsBehavior) callconv(.c) usize {
-    _ = backends.gl.current.Shaders.assignTag(@enumFromInt(ref), part_index, std.mem.span(path), if_exists) catch |err| {
+    _ = backends.gl.current.Shaders.assignTag(@fromBackingInt(@intCast(ref)), part_index, std.mem.span(path), if_exists) catch |err| {
         log.err(err_format, .{ @src().fn_name, err });
         if (@errorReturnTrace()) |trace|
             std.debug.dumpErrorReturnTrace(trace);
@@ -293,7 +293,7 @@ pub export fn deshaderTaggedProgram(payload: ProgramPayload, behavior: ExistsBeh
             std.debug.dumpErrorReturnTrace(trace);
         return @intFromError(err);
     };
-    _ = backends.gl.current.Programs.assignTag(@enumFromInt(payload.ref), 0, std.mem.span(payload.path.?), behavior) catch |err| {
+    _ = backends.gl.current.Programs.assignTag(@fromBackingInt(@intCast(payload.ref)), 0, std.mem.span(payload.path.?), behavior) catch |err| {
         log.err(err_format, .{ @src().fn_name, err });
         if (@errorReturnTrace()) |trace|
             std.debug.dumpErrorReturnTrace(trace);
@@ -313,7 +313,7 @@ pub export fn deshaderTaggedSources(payload: StagePayload, if_exists: ExistsBeha
     };
     for (0..payload.count) |i| {
         if (payload.paths.?[i]) |path| {
-            _ = backends.gl.current.Programs.assignTag(@enumFromInt(payload.ref), i, std.mem.span(path), if_exists) catch |err| {
+            _ = backends.gl.current.Programs.assignTag(@fromBackingInt(@intCast(payload.ref)), i, std.mem.span(path), if_exists) catch |err| {
                 log.err(err_format, .{ @src().fn_name, err });
                 if (@errorReturnTrace()) |trace|
                     std.debug.dumpErrorReturnTrace(trace);

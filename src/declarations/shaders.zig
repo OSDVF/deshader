@@ -134,9 +134,9 @@ pub const StagePayload = extern struct {
     // Count of paths/sources/contexts
     count: usize = 0,
     /// Represents both type of the shader (vertex, fragment, etc) and the graphics backend (GL, VK)
-    stage: StageType = @enumFromInt(0), // Default to unknown (_) value
+    stage: StageType = @fromBackingInt(@intCast(0)), // Default to unknown (_) value
     /// Represents the language of the shader source (GLSL ...)
-    language: LanguageType = @enumFromInt(0), // Default to unknown (_) value
+    language: LanguageType = @fromBackingInt(@intCast(0)), // Default to unknown (_) value
     /// (Non-null => user-specified) or default source assignment and compile function to be executed when
     /// Deshader inejcts something and wants to apply it,
     /// or when Deshader wants to revert instrumented source.
