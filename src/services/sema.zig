@@ -8,6 +8,7 @@
 
 //! Utility functions for supporting semantic analysis of the AST.
 
+// zlinter-disable field_naming - Fields are named to match the GLSL spec and the AST nodes
 const std = @import("std");
 const analyzer = @import("glsl_analyzer");
 const log = @import("common").logging.DeshaderLog;
@@ -221,6 +222,7 @@ pub const Scope = struct {
         return new;
     }
 
+    // zlinter-disable-next-line no_comment_out_code
     //pub fn fillBlock(
     //    self: *@This(),
     //    allocator: std.mem.Allocator,

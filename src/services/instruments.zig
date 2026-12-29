@@ -11,6 +11,7 @@
 //! Instrument Processors implementation. They are backend agnostic. See [`backends/gl_instruments.zig`](#deshader.backends.gl_instruments) for
 //! the implmentation of Instrument Clients for OpenGL backend.
 
+// zlinter-disable require_doc_comments
 pub const Log = @import("instruments/log.zig");
 pub const PivotThread = @import("instruments/pivot_thread.zig");
 pub const PragmaDebug = @import("instruments/pragma_debug.zig");

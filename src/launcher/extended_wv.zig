@@ -23,7 +23,7 @@ pub const State = struct {
     run_seq: ZString = "",
     /// Is the subprocess target running
     running: bool = false,
-    /// SAFETY: will be assigned in `run()`
+    /// zlinter-disable-next-line no_unsafe_undefined - will be assigned in `run()`
     target: std.process.Child = undefined,
 
     pub fn getWebView(self: *@This()) *positron.View {
@@ -142,7 +142,7 @@ pub const State = struct {
 };
 
 pub fn browseFile(_: *State, current: ZString) ?String {
-    // SAFETY: assigned right after by NFD
+    // zlinter-disable-next-line no_unsafe_undefined assigned right after by NFD
     var out_path: ?[*:0]C.nfdchar_t = undefined;
     const result: C.nfdresult_t = C.NFD_OpenDialog(@ptrCast(&out_path), null, 0, current.ptr);
     switch (result) {

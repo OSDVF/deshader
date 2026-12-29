@@ -17,19 +17,22 @@ pub fn errorCallback(error_code: glfw.ErrorCode, description: [:0]const u8) void
     log.err("quad: {}: {s}\n", .{ error_code, description });
 }
 
+/// Creates a shader of the given type from the provided source code, compiles it, and checks for compilation errors.
+/// If compilation fails, the shader is deleted and an error message is logged.
+/// Allocates memory for the shader info log using the page allocator, which is freed after use.
 pub fn createShader(source: []const u8, typ: gl.@"enum") c_uint {
     const shader = gl.CreateShader(typ);
     gl.ShaderSource(shader, 1, @ptrCast(&source.ptr), @ptrCast(&source.len));
     gl.CompileShader(shader);
 
-    // SAFETY: assigned right after by GL
     var status: gl.int = undefined;
     gl.GetShaderiv(shader, gl.COMPILE_STATUS, @ptrCast(&status));
 
-    // SAFETY: assigned right after by GL
     var info_length: gl.sizei = undefined;
     gl.GetShaderiv(shader, gl.INFO_LOG_LENGTH, @ptrCast(&info_length));
+    // zlinter-disable-next-line no_hidden_allocations
     if (std.heap.page_allocator.allocSentinel(u8, @intCast(info_length), 0)) |info_log| {
+        // zlinter-disable-next-line no_hidden_allocations
         defer std.heap.page_allocator.free(info_log);
         gl.GetShaderInfoLog(shader, info_length, &info_length, info_log.ptr);
         if (info_length > 0) {
@@ -50,17 +53,19 @@ pub fn createShader(source: []const u8, typ: gl.@"enum") c_uint {
     return shader;
 }
 
+/// Links the given program and checks for errors. If linking fails, the program is deleted and an error message is logged.
+/// Allocates memory for the program info log using the page allocator, which is freed after use.
 pub fn linkProgram(program: gl.uint) void {
     gl.LinkProgram(program);
 
-    // SAFETY: assigned right after by GL
     var status: gl.int = undefined;
     gl.GetProgramiv(program, gl.LINK_STATUS, @ptrCast(&status));
 
-    // SAFETY: assigned right after by GL
     var info_length: gl.sizei = undefined;
     gl.GetProgramiv(program, gl.INFO_LOG_LENGTH, @ptrCast(&info_length));
+    // zlinter-disable-next-line no_hidden_allocations
     if (std.heap.page_allocator.allocSentinel(u8, @intCast(info_length), 0)) |info_log| {
+        // zlinter-disable-next-line no_hidden_allocations
         defer std.heap.page_allocator.free(info_log);
         gl.GetProgramInfoLog(program, info_length, &info_length, info_log.ptr);
         if (info_length > 0) {
@@ -80,6 +85,7 @@ pub fn linkProgram(program: gl.uint) void {
     }
 }
 
+// zlinter-disable-next-line max_positional_args
 pub fn glDebugMessageCallback(
     source: gl.@"enum",
     typ: gl.@"enum",

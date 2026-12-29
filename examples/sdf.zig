@@ -13,8 +13,10 @@ const vertex_data = [_]f32{
     1,  1,
 };
 
+// zlinter-disable: no_gloal_vars
 var w: gl.int = 640;
 var h: gl.int = 480;
+// zlinter-enable: no_gloal_vars
 
 pub fn onResize(window: glfw.Window, width: u32, height: u32) void {
     _ = window;
@@ -24,7 +26,6 @@ pub fn onResize(window: glfw.Window, width: u32, height: u32) void {
 }
 
 // Procedure table that will hold OpenGL functions loaded at runtime.
-// SAFETY: assigned after the context is created
 var procs: gl.ProcTable = undefined;
 // count of seconds from the start of the program
 var iTime: f32 = 0;
@@ -74,21 +75,21 @@ pub fn main(init: std.process.Init) !void {
     defer gl.DeleteProgram(program);
     const vertex = engine.createShader(vertex_source, gl.VERTEX_SHADER);
     const fragment = engine.createShader(fragment_source, gl.FRAGMENT_SHADER);
+    // zwanzig-disable: no_comment_out_code
     //gl.ObjectLabel(gl.SHADER, vertex, -1, "myvertex.vert");
     //gl.ObjectLabel(gl.SHADER, fragment, -1, "myfragment.frag");
+    // zwanzig-enable: no_comment_out_code
     gl.AttachShader(program, vertex);
     gl.AttachShader(program, fragment);
     engine.linkProgram(program);
     gl.DeleteShader(vertex);
     gl.DeleteShader(fragment);
 
-    // SAFETY: assigned right after by OpenGL
     var vertex_buffer: gl.uint = undefined;
     gl.CreateBuffers(1, (&vertex_buffer)[0..1]);
     defer gl.DeleteBuffers(1, (&vertex_buffer)[0..1]);
     gl.NamedBufferData(vertex_buffer, vertex_data.len * @sizeOf(f32), &vertex_data, gl.STATIC_DRAW);
 
-    // SAFETY: assigned right after by OpenGL
     var vao: gl.uint = undefined;
     gl.CreateVertexArrays(1, (&vao)[0..1]);
     defer gl.DeleteVertexArrays(1, (&vao)[0..1]);

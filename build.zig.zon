@@ -56,8 +56,8 @@
             .hash = "zlinter-0.0.1-OjQ08b1sFgBvVWCbfIWjwfgKw7zQ9FjKOWOeuZIj6X0z",
         },
         .zwanzig = .{
-            .url = "https://github.com/forketyfork/zwanzig/archive/refs/tags/v0.18.0.tar.gz",
-            .hash = "zwanzig-0.18.0-oiXZlsybGwC0uweFOM7UeXeAUzIZGjA9X-4ASqOte78l",
+            .url = "https://github.com/forketyfork/zwanzig/archive/refs/tags/v0.20.0.tar.gz",
+            .hash = "zwanzig-0.20.0-oiXZliS7IACF-sD6gC8MbMv4oyEZ92auS5iDAs7T4Ll3",
         },
     },
 }

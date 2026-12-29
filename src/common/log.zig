@@ -23,6 +23,7 @@ pub fn logFn(comptime level: std.log.Level, comptime scope: @TypeOf(.EnumLiteral
     }
     std.log.defaultLog(level, scope, format, args);
 }
+// zlinter-disable-next-line require_doc_comment
 pub const std_options = std.Options{
     .logFn = logFn,
     .log_level = switch (options.log_level) {

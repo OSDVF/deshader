@@ -8,6 +8,7 @@
 
 //! Instrument Clients implementation for OpenGL backend
 
+// zlinter-disable require_doc_comment - This file is WIP and the rules are relaxed for now
 const std = @import("std");
 
 const backend = @import("gl.zig");

@@ -1,0 +1,20 @@
+.{
+    .rules = .{
+        .require_doc_comment = .{
+            .public_severity = .off,
+        },
+        .no_literal_args = .{
+            .detect_bool_literal = .off,
+        },
+        .declaration_naming = .{
+            .decl_name_min_len = .off,
+            .decl_that_is_namespace = .off,
+        },
+        .no_unused = .{
+            .container_declaration = .off,
+        },
+        .no_comment_out_code = .{
+            .severity = .off,
+        },
+    },
+}

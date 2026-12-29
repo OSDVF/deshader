@@ -67,6 +67,7 @@ pub const StageType = enum(c_int) {
     vk_mesh = 0x8000,
     unknown = 0,
 
+    // zlinter-disable require_exhaustive_enum_switch
     /// Including the dot
     pub fn toExtension(stage: StageType) [:0]const u8 {
         return switch (stage) {
@@ -105,6 +106,7 @@ pub const StageType = enum(c_int) {
             else => false,
         };
     }
+    // zlinter-enable require_exhaustive_enum_switch
 };
 
 /// Mutiple shader source codes which are meant to be compiled together as a single shader stage.

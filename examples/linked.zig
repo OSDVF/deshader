@@ -7,7 +7,6 @@ pub fn main(init: std.process.Init) !void {
     var stdout_writer = std.Io.File.stdout().writer(init.io, &stdout_buf);
     const stdout: *std.Io.Writer = &stdout_writer.interface;
 
-    // SAFETY: assigned by deshader.version()
     var version: [*:0]const u8 = undefined;
     deshader.version(&version);
     try stdout.writeAll(std.mem.span(version));

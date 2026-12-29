@@ -74,6 +74,7 @@ pub const PlatformParamsGL = struct {
     }
 };
 
+// zlinter-disable-next-line declaration_naming - false positive
 pub const PlatformParamsVK = struct {
     pub fn toOpaque(self: *const @This()) *const Platform {
         return @ptrCast(self);

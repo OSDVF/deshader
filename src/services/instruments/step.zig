@@ -266,6 +266,7 @@ fn bufferIndexer(processor: *Processor, comptime component: String) String {
         .gl_tess_control => "[gl_InvocationID/2*][(gl_InvocationID%2)*2+" ++ component ++ "]",
         .gl_fragment, .gl_tess_evaluation, .gl_mesh, .gl_task, .gl_compute, .gl_geometry => //
         "[" ++ Processor.templates.linear_thread_id ++ "/2][(" ++ Processor.templates.linear_thread_id ++ "%2)*2+" ++ component ++ "]",
+        // zlinter-disable-next-line require_exhaustive_enum_switch
         else => unreachable,
     } else "[" ++ component ++ "]";
 }

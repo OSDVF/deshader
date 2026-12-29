@@ -17,11 +17,5 @@
         "unused-decls": "off",
         "useless-error-return": "error"
     },
-    "ignore": [
-        "libs",
-        "zig-out",
-        "zig-pkg",
-        ".zig-cache",
-        ".build"
-    ]
+    "ignore": ["libs", "zig-out", "zig-pkg", ".zig-cache", ".build"]
 }

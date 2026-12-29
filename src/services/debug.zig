@@ -14,6 +14,8 @@
 //! `InvalidatedEvent` is enriched with `context` and `numContexts` fields.
 //! `ScopesArguments` is enriched with `shader` field.
 //! `VariablesArguments` is enriched with `shader` and field.
+
+// zlinter-disable field_naming - fields are named after the DAP spec, which uses camelCase
 const std = @import("std");
 
 const String = []const u8;
@@ -1476,7 +1478,7 @@ pub const ExceptionDetails = struct {
     innerException: ?[]const ExceptionDetails,
 };
 
-pub fn TwoPackedNumbers(comptime T: type) type {
+pub fn TwoPackedNumbers(T: type) type {
     return extern struct {
         pub const Base = T;
         impl: T,

@@ -18,8 +18,6 @@ pub fn EventDispatcher(comptime Event: type, comptime Async: bool) type {
 
         const Self = @This();
         pub const GenericListener = Listener(?*anyopaque);
-        // zwanzig false positive: Context is used in the returned fn type.
-        // zwanzig-disable-next-line: unused-parameter
         pub fn Listener(Context: type) type {
             return fn (context: Context, event: Event, allocator: std.mem.Allocator) anyerror!void;
         }
@@ -125,6 +123,6 @@ pub fn EventDispatcher(comptime Event: type, comptime Async: bool) type {
     };
 }
 
-fn PointerOrNull(comptime T: type) type {
+fn PointerOrNull(T: type) type {
     return if (T == @TypeOf(null)) ?*const anyopaque else T;
 }

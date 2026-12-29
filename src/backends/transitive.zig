@@ -80,7 +80,7 @@ pub const TransitiveSymbols = struct {
     // Fill the mappings
     pub fn loadOriginal() !void {
         comptime var count: usize = 0;
-        // SAFETY: assigned in the loop
+        // zlinter-disable-next-line no_unsafe_undefined - assigned in the loop
         comptime var names: []String = undefined;
 
         // Export all known GL and VK functions

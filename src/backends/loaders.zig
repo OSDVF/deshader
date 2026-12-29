@@ -19,7 +19,9 @@ const String = []const u8;
 const ZString = [:0]const u8;
 const CString = [*:0]const u8;
 const GetProcAddressSignature = *const fn (name: CString) callconv(.c) ?gl.PROC;
+
 // std.DynLib no longer supports Windows as of Zig 0.17, so use our own implementation there.
+// zlinter-disable-next-line declaration_naming
 const DynLib = if (builtin.os.tag == .windows)
     common.WinDynLib
 else if (builtin.link_libc)
@@ -29,6 +31,9 @@ else
 
 // TODO multi-context
 // TODO wasm
+// zlinter-disable no_global_vars
+// zlinter-disable require_doc_comment
+// zlinter-disable declaration_naming
 pub const APIs = struct {
     pub const gl = if (builtin.os.tag == .windows) struct {
         pub const wgl = struct {
@@ -43,13 +48,13 @@ pub const APIs = struct {
                 *const fn (hdc: *const anyopaque, hglrc: ?*const anyopaque) callconv(.c) c_int,
                 *const fn (hDrawDC: *const anyopaque, hReadDC: *const anyopaque, hglrc: ?*const anyopaque) callconv(.c) c_int,
                 *const fn (hDrawDC: *const anyopaque, hReadDC: *const anyopaque, hglrc: ?*const anyopaque) callconv(.c) c_int,
-                // SAFETY: assigned after the libary is loaded
+                // zlinter-disable-next-line no_unsafe_undefined - assigned after the libary is loaded
             } = .{ undefined, undefined, undefined };
             const create_names: []const ZString = &.{ "wglCreateContext", "wglCreateContextAttribsARB" };
             pub var create: struct {
                 *const fn (hdc: *const anyopaque) callconv(.c) ?*const anyopaque,
                 *const fn (hdc: *const anyopaque, share: *const anyopaque, attribs: ?[*]c_int) callconv(.c) ?*const anyopaque,
-                // SAFETY: assigned after the libary is loaded
+                // zlinter-disable-next-line no_unsafe_undefined - assigned after the libary is loaded
             } = .{ undefined, undefined };
             const destroy_name = "wglDeleteContext";
             pub var destroy: ?*const fn (hdc: *const anyopaque) callconv(.c) bool = null;
@@ -65,10 +70,10 @@ pub const APIs = struct {
             pub var loader: ?GetProcAddressSignature = null;
             var possible_loaders: []const String = &.{};
             var make_current_names: []const ZString = &.{""};
-            // SAFETY: assigned after the libary is loaded
+            // zlinter-disable-next-line no_unsafe_undefined - assigned after the libary is loaded
             pub var make_current: struct { *const fn (hdc: *const anyopaque, hglrc: ?*const anyopaque) callconv(.c) c_int } = .{undefined};
             pub var create_names = [_]ZString{""};
-            // SAFETY: assigned after the libary is loaded
+            // zlinter-disable-next-line no_unsafe_undefined - assigned after the libary is loaded
             pub var create: struct { *const fn (hdc: *const anyopaque) callconv(.c) ?*const anyopaque } = .{undefined};
             var destroy_name = "";
             pub var destroy: ?*const fn (hdc: *const anyopaque) callconv(.c) bool = null;
@@ -90,7 +95,7 @@ pub const APIs = struct {
             pub var make_current: struct {
                 *const fn (display: *const anyopaque, drawable: c_ulong, context: ?*const anyopaque) callconv(.c) c_int,
                 *const fn (display: *const anyopaque, draw: c_ulong, read: c_ulong, context: ?*const anyopaque) callconv(.c) c_int,
-                // SAFETY: assigned when loaded glX
+                // zlinter-disable-next-line no_unsafe_undefined - assigned when loaded glX
             } = .{ undefined, undefined };
             const create_names: []const ZString = &.{ "glXCreateContext", "glXCreateNewContext", "glXCreateContextAttribsARB" };
             pub var create: struct {
@@ -103,7 +108,7 @@ pub const APIs = struct {
                     direct: c_int,
                     attribs: ?[*]const c_int,
                 ) callconv(.c) ?*const anyopaque,
-                // SAFETY: assigned when loaded glX
+                // zlinter-disable-next-line no_unsafe_undefined - assigned when loaded glX
             } = .{ undefined, undefined, undefined };
             const destroy_name = "glXDestroyContext";
             pub var destroy: ?*const fn (display: *const anyopaque, context: *const anyopaque) callconv(.c) bool = null;
@@ -127,7 +132,7 @@ pub const APIs = struct {
                     read: ?*const anyopaque,
                     context: ?*const anyopaque,
                 ) callconv(.c) c_uint,
-                // SAFETY: assigned when loaded egl
+                // zlinter-disable-next-line no_unsafe_undefined - assigned when loaded egl
             } = .{undefined};
             const create_names: []const ZString = &.{"eglCreateContext"};
             pub var create: struct {
@@ -137,7 +142,7 @@ pub const APIs = struct {
                     share: *const anyopaque,
                     attribs: ?[*]const c_int,
                 ) callconv(.c) ?*const anyopaque,
-                // SAFETY: assigned when loaded egl
+                // zlinter-disable-next-line no_unsafe_undefined - assigned when loaded egl
             } = .{undefined};
             const destroy_name = "eglDestroyContext";
             pub var destroy: ?*const fn (display: *const anyopaque, context: *const anyopaque) callconv(.c) bool = null;
@@ -157,7 +162,7 @@ pub const APIs = struct {
             const default_loaders = [_]String{"CGLGetProcAddress"};
             var possible_loaders: []const String = &@This().default_loaders;
             const make_current_names: []const ZString = &.{"CGLSetCurrentContext"};
-            // SAFETY: assigned when loaded cgl
+            // zlinter-disable-next-line no_unsafe_undefined - assigned when loaded cgl
             pub var make_current: struct { *const fn (context: ?*const anyopaque) callconv(.c) c_int } = .{undefined};
             const create_names: []const ZString = &.{"CGLCreateContext"};
             pub var create: struct {
@@ -166,7 +171,7 @@ pub const APIs = struct {
                     share: *const anyopaque,
                     ctx: *const anyopaque,
                 ) callconv(.c) c_int,
-                // SAFETY: assigned when loaded cgl
+                // zlinter-disable-next-line no_unsafe_undefined - assigned when loaded cgl
             } = .{undefined};
             const destroy_name = "CGLDestroyContext";
             pub var destroy: ?*const fn (context: *const anyopaque) callconv(.c) bool = null;
@@ -187,7 +192,7 @@ pub const APIs = struct {
                     draw: c_ulong,
                     context: ?*const anyopaque,
                 ) callconv(.c) c_int,
-                // SAFETY: assigned after the libary is loaded
+                // zlinter-disable-next-line no_unsafe_undefined - assigned after the libary is loaded
             } = .{undefined};
             var possible_loaders: []const String = &.{};
             var create_names: []const ZString = &.{""};
@@ -198,7 +203,7 @@ pub const APIs = struct {
                     share: *const anyopaque,
                     direct: c_int,
                 ) callconv(.c) ?*const anyopaque,
-                // SAFETY: assigned after the libary is loaded
+                // zlinter-disable-next-line no_unsafe_undefined - assigned after the libary is loaded
             } = .{undefined};
             var destroy_name = "";
             pub var destroy: ?*const fn (display: *const anyopaque, context: *const anyopaque) callconv(.c) bool = null;
@@ -422,6 +427,7 @@ pub fn loadGlLib() !void {
 
     const substitute_name = common.env.get(common.env_prefix ++ "SUBSTITUTE_LOADER");
     if (substitute_name != null) {
+        // zlinter-disable field_naming - The enum is used for string matching, so the names are intentionally not camelCase
         const substitute_options = enum { yes, @"1", true, other };
         switch (std.meta.stringToEnum(substitute_options, substitute_name.?) orelse .other) {
             .yes, .@"1", .true => {
@@ -433,6 +439,7 @@ pub fn loadGlLib() !void {
                 log.err("Only valid positive values are 'yes', '1', 'true'", .{});
             },
         }
+        // zlinter-enable field_naming
     }
 
     const specified_library_root = common.env.get(common.env_prefix ++ "LIB_ROOT");
@@ -574,7 +581,7 @@ pub fn deshaderGetProcAddress(procedure: CString) callconv(.c) *align(@alignOf(f
         log.debug("Intercepting custom GL proc address {s}", .{procedure});
     }
     if (APIs.gl.custom.loader == null) {
-        // SAFETY: meant to be checked by the UB sanitizer
+        // zlinter-disable-next-line no_unsafe_undefined - meant to be checked by the UB sanitizer
         return undefined;
     }
     return APIs.gl.custom.loader.?(procedure);

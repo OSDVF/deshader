@@ -10,6 +10,8 @@ const std = @import("std");
 const builtin = @import("builtin");
 const options = @import("options");
 
+// zlinter-disable require_doc_comment
+// zlinter-disable no_global_vars
 pub const logging = @import("common/log.zig");
 pub const env = @import("common/env.zig");
 pub const process = @import("common/process.zig");
@@ -33,9 +35,7 @@ pub const GPA = std.heap.DebugAllocator(if (options.memory_safety) |frames| .{
 });
 
 pub var gpa = GPA.init;
-/// SAFETY: assigned in `init()`
 pub var allocator: std.mem.Allocator = undefined;
-/// SAFETY: assigned in `init()`
 pub var io: std.Io = undefined;
 pub var initialized = false;
 
@@ -62,7 +62,6 @@ pub const null_trace = std.builtin.StackTrace{
     .instruction_addresses = &.{},
 };
 
-// SAFETY: assigned in init() before any use of io.
 var threaded: std.Io.Threaded = undefined;
 
 pub fn init() !void {
@@ -186,7 +185,7 @@ test "joinInnerZ Non-Empty" {
     try std.testing.expectEqualStrings(expected, result);
 }
 
-pub fn copyForwardsZ(comptime T: type, dest: []T, source: [*]const T, source_len: usize) void {
+pub fn copyForwardsZ(T: type, dest: []T, source: [*]const T, source_len: usize) void {
     for (dest[0..source_len], source) |*d, s| d.* = s;
 }
 
@@ -201,7 +200,7 @@ pub fn isPortFree(address: ?String, port: u16) !bool {
     return true;
 }
 
-// SAFETY: assigned by the `callback` function
+// zlinter-disable-next-line no_unsafe_undefined assigned by the `callback` function
 var so_path: [:0]const u8 = undefined;
 fn callback(info: ?*const c.struct_dl_phdr_info, _: usize, _: ?*anyopaque) callconv(.c) c_int {
     if (info) |i| if (i.dlpi_name[0] != 0) {
@@ -217,7 +216,7 @@ fn callback(info: ?*const c.struct_dl_phdr_info, _: usize, _: ?*anyopaque) callc
 /// Gets the path of the Deshader DLL
 pub fn selfDllPathAlloc(a: std.mem.Allocator, concat_with: String) !String {
     if (builtin.os.tag == .windows) {
-        // SAFETY: assigned right after
+        // zlinter-disable-next-line no_unsafe_undefined assigned right after
         var hm: [*c]c.struct_HINSTANCE__ = undefined;
         if (c.GetModuleHandleExW(c.GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS |
             c.GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT, @ptrCast(&options.version), &hm) != 0)
@@ -238,7 +237,7 @@ pub fn selfDllPathAlloc(a: std.mem.Allocator, concat_with: String) !String {
     } else if (builtin.os.tag == .linux) {
         _ = c.dl_iterate_phdr(callback, null);
     } else {
-        // SAFETY: assigned right after
+        // zlinter-disable-next-line no_unsafe_undefined assigned right after
         var info: c.Dl_info = undefined;
         if (c.dladdr(@ptrCast(&options.version), &info) == 0) {
             return error.DlAddr;
@@ -258,6 +257,7 @@ pub fn selfExePath() !String {
     return self_exe.?;
 }
 
+// zlinter-disable no_literal_args - the only_system is suspicious and explicit, so I think ok
 pub fn LoadLibraryEx(path_or_name: String, only_system: bool) !std.os.windows.HMODULE {
     if (!only_system) {
         if (std.fs.path.dirname(path_or_name)) |dirname| {
@@ -294,11 +294,11 @@ pub const WinDynLib = struct {
     pub fn close(self: *@This()) void {
         // @ptrFromInt instead of @ptrCast: std's HMODULE is align(1) but c_sys's is align(4).
         _ = c.FreeLibrary(@ptrFromInt(@intFromPtr(self.dll)));
-        // SAFETY: marks the closed handle as invalid so it cannot be reused.
+        // zlinter-disable-next-line no_unsafe_undefined marks the closed handle as invalid so it cannot be reused.
         self.* = undefined;
     }
 
-    pub fn lookup(self: *@This(), comptime T: type, name: [:0]const u8) ?T {
+    pub fn lookup(self: *@This(), T: type, name: [:0]const u8) ?T {
         const sym = c.GetProcAddress(@ptrFromInt(@intFromPtr(self.dll)), name) orelse return null;
         return @as(T, @ptrCast(@alignCast(sym)));
     }
@@ -382,32 +382,32 @@ pub fn argsFromFullCommand(alloc: std.mem.Allocator, uri: String) !?ArgumentsMap
 }
 
 pub const CliArgsIterator = struct {
-    i: usize = 0,
-    s: String,
+    index: usize = 0,
+    line: String,
     pub fn next(self: *@This()) ?String {
         var token: ?String = null;
-        if (self.i < self.s.len) {
-            if (self.s[self.i] == '"') {
-                var end = self.i + 1;
-                while (end < self.s.len) {
-                    if (self.s[end] == '\\' and end + 1 < self.s.len and self.s[end + 1] == '"') {
+        if (self.index < self.line.len) {
+            if (self.line[self.index] == '"') {
+                var end = self.index + 1;
+                while (end < self.line.len) {
+                    if (self.line[end] == '\\' and end + 1 < self.line.len and self.line[end + 1] == '"') {
                         end += 2;
-                    } else if (self.s[end] == '"') {
+                    } else if (self.line[end] == '"') {
                         break;
                     } else {
                         end += 1;
                     }
                 }
-                if (end >= self.s.len) return null;
-                token = self.s[self.i + 1 .. end];
-                self.i = end + 1;
+                if (end >= self.line.len) return null;
+                token = self.line[self.index + 1 .. end];
+                self.index = end + 1;
             } else {
-                const end = std.mem.indexOfScalar(u8, self.s[self.i..], ' ') orelse (self.s.len - self.i);
-                token = self.s[self.i .. self.i + end];
-                self.i += end;
+                const end = std.mem.indexOfScalar(u8, self.line[self.index..], ' ') orelse (self.line.len - self.index);
+                token = self.line[self.index .. self.index + end];
+                self.index += end;
             }
-            if (self.i < self.s.len and self.s[self.i] == ' ') {
-                self.i += 1;
+            if (self.index < self.line.len and self.line[self.index] == ' ') {
+                self.index += 1;
             }
         }
         return token;
@@ -418,7 +418,7 @@ pub fn nullOrEmpty(s: ?String) bool {
     return if (s) |ys| ys.len == 0 else true;
 }
 
-pub fn indexOfSliceMember(comptime T: type, slice: []const T, needle: *const T) ?usize {
+pub fn indexOfSliceMember(T: type, slice: []const T, needle: *const T) ?usize {
     for (slice) |*entry| {
         if (entry == needle) {
             return (@intFromPtr(entry) - @intFromPtr(slice.ptr)) / @sizeOf(T);
@@ -432,7 +432,7 @@ pub fn nullEq(a: anytype, b: anytype) bool {
     return (a == null and b == null) or (a != null and b != null);
 }
 
-pub fn nullishEq(comptime T: type, maybe_a: ?T, maybe_b: ?T) bool {
+pub fn nullishEq(T: type, maybe_a: ?T, maybe_b: ?T) bool {
     return if (maybe_a) |a| if (maybe_b) |b| switch (@typeInfo(T)) {
         .pointer => |s| std.mem.eql(s.child, a, b),
         else => a == b,
@@ -456,9 +456,7 @@ pub fn resize(allocat: std.mem.Allocator, array: anytype, new_size: usize) !@Typ
 
 /// Beware, hashing pointers is a footgun, because objects can move around in memory.
 /// Use this only for pointers that are not going to be moved around.
-// zwanzig false positive: T is used in the returned struct (e.g. `key: T`).
-// zwanzig-disable: unused-parameter
-pub fn AddressContext(comptime T: type) type {
+pub fn AddressContext(T: type) type {
     return struct {
         pub fn hash(_: @This(), key: T) u32 {
             return @truncate(@intFromPtr(key));
@@ -468,9 +466,8 @@ pub fn AddressContext(comptime T: type) type {
         }
     };
 }
-// zwanzig-enable: unused-parameter
 
-pub fn ArrayAddressContext(comptime T: type) type {
+pub fn ArrayAddressContext(T: type) type {
     return struct {
         pub fn hash(_: @This(), key: T) u32 {
             return AddressContext(T).hash(.{}, key);
@@ -483,9 +480,7 @@ pub fn ArrayAddressContext(comptime T: type) type {
 
 /// Variable length array with a maximum length.
 /// Backed by a fixed size array.
-// zwanzig false positive: T is used in the returned struct (`raw: [n]T`).
-// zwanzig-disable: unused-parameter
-pub fn VariableArray(comptime T: type, comptime max_length: comptime_int) type {
+pub fn VariableArray(T: type, comptime max_length: comptime_int) type {
     return struct {
         /// The backing array. Has always the `MaxLength` size.
         raw: [max_length]T,
@@ -495,7 +490,7 @@ pub fn VariableArray(comptime T: type, comptime max_length: comptime_int) type {
             if (data.len > max_length) {
                 return Error.LengthExceeded;
             }
-            // SAFETY: all feilds are initialized
+            // zlinter-disable-next-line no_unsafe_undefined all feilds are initialized
             var this: @This() = undefined;
             const info = @typeInfo(@TypeOf(data));
             switch (info) {
@@ -536,4 +531,3 @@ pub fn VariableArray(comptime T: type, comptime max_length: comptime_int) type {
         pub const Type = T;
     };
 }
-// zwanzig-enable: unused-parameter

@@ -47,7 +47,7 @@ pub fn getSelfThreadId() if (builtin.target.os.tag == .windows) std.os.windows.H
 pub fn getSelfThreadName(io: std.Io, allocator: std.mem.Allocator) !String {
     var result_buffer: [std.Thread.max_name_len:0]u8 = undefined; // On POSIX, thread names are restricted to 16 bytes
     if (builtin.target.os.tag == .windows) {
-        // SAFETY: assigned by `GetThreadDescription`
+        // zlinter-disable-next-line no_unsafe_undefined
         var buffer: [*c]std.os.windows.WCHAR = undefined;
         const result = c.GetThreadDescription(getSelfThreadId(), &buffer);
         if (result == 0) {

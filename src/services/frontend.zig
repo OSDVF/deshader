@@ -89,16 +89,12 @@ var services = std.ArrayHashMapUnmanaged(
     true,
 ).empty;
 var services_by_name = std.StringHashMapUnmanaged(*Service).empty;
-// SAFETY: initialized before use in init()
 var spec: analyzer.Spec = undefined;
-// SAFETY: initialized before use in init()
 var spec_arena: std.heap.ArenaAllocator = undefined;
 var inited_static = false;
 var breakpoints_counter: usize = 0;
 
-// SAFETY: initialized before use
 pub var available_data: std.StringHashMap(Data) = undefined;
-// SAFETY: initialized before use
 pub var data_breakpoints: std.StringHashMap(StoredDataBreakpoint) = undefined;
 /// Sets if only the selected shader thread will report debugging data
 // TODO implement single thread mode
@@ -219,7 +215,6 @@ pub fn getOrAddService(context: *const BackendContext, allocator: std.mem.Alloca
         .name = name,
         .physical_to_virtual = ArrayBufMap(VirtualDir.Set).init(allocator),
         .Shaders = @TypeOf(new.Shaders).init(allocator, {}),
-        // SAFETY: assigned right after
         .Programs = undefined,
     };
     new.Programs = Shader.Program.StorageT.init(allocator, &new.Shaders.bus);
@@ -1068,7 +1063,7 @@ pub fn runningShaders(
     var c_it = self.state.iterator();
     while (c_it.next()) |state_entry| {
         if (self.Shaders.all.get(state_entry.key_ptr.*)) |stage| { // TODO is it bad when the shader is dirty?
-            // SAFETY: will be assigned in loop
+            // zlinter-disable-next-line no_unsafe_undefined - will be assigned in loop
             var name = std.ArrayListUnmanaged(u8).empty;
             defer name.deinit(allocator);
 
@@ -1172,9 +1167,9 @@ pub const Error = error{
 /// - Source Parts (holds the actual shader source code)
 pub const Shader = struct {
     /// Empty variables used just for type resolution
-    // SAFETY: not used in runtime
+    // zlinter-disable-next-line no_unsafe_undefined - not used in runtime
     const SourcesPayload: declarations.shaders.StagePayload = undefined;
-    // SAFETY: not used in runtime
+    // zlinter-disable-next-line no_unsafe_undefined - not used in runtime
     const ProgramPayload: declarations.shaders.ProgramPayload = undefined;
 
     pub const BreakpointSpecial = struct {
@@ -1349,7 +1344,7 @@ pub const Shader = struct {
                 .config = .{
                     .allocator = service.allocator,
                     .spec = spec,
-                    //SAFETY: will be assigned after preprocessing by glslang
+                    //zlinter-disable-next-line no_unsafe_undefined - will be assigned after preprocessing by glslang
                     .source = undefined,
                     .instruments_any = service.instruments_any.items,
                     .instruments_scoped = instruments_scoped,
@@ -1799,9 +1794,9 @@ pub const Shader = struct {
         /// The result will have empty path field
         pub fn addBreakpoint(self: *@This(), bp: debug.SourceBreakpoint) !Breakpoint {
             var new = Breakpoint{
-                // SAFETY: assigned in the loop
+                // zlinter-disable-next-line no_unsafe_undefined - assigned in the loop
                 .id = undefined,
-                // SAFETY: assigned in the loop
+                // zlinter-disable-next-line no_unsafe_undefined - assigned in the loop
                 .step_id = undefined,
                 .line = bp.line,
                 .column = bp.column,
@@ -2672,7 +2667,7 @@ pub const Shader = struct {
             stage_index: usize = 0,
 
             pub fn next(self: *ShaderIterator) ?SourcePart.WithIndex {
-                // SAFETY: initialized in the loop
+                // zlinter-disable-next-line no_unsafe_undefined - initialized in the loop
                 var part: *const SourcePart = undefined;
                 var found = false;
                 const found_part: usize = while (!found) {
@@ -2792,7 +2787,7 @@ fn scanForPragmaDeshader(service: *Service, shader: *Shader.SourcePart, index: u
         }
         if (pragma_found != std.math.maxInt(usize)) {
             if (comment_found > pragma_found and !in_block_comment) {
-                var arg_iter = common.CliArgsIterator{ .s = line, .i = pragma_found + pragma_text.len };
+                var arg_iter = common.CliArgsIterator{ .line = line, .index = pragma_found + pragma_text.len };
                 // skip leading whitespace
                 while (line[arg_iter.i] == ' ' or line[arg_iter.i] == '\t') {
                     arg_iter.i += 1;
@@ -3136,8 +3131,6 @@ pub const default_instruments = blk: {
     };
 };
 
-// zwanzig false positive: T is used in the returned struct (e.g. `self: T`).
-// zwanzig-disable: unused-parameter
 fn RefMixin(T: type, comptime prefix: String) type {
     return struct {
         pub fn toInt(self: T) declarations.types.PlatformRef {
@@ -3156,4 +3149,3 @@ fn RefMixin(T: type, comptime prefix: String) type {
         }
     };
 }
-// zwanzig-enable: unused-parameter

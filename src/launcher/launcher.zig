@@ -27,15 +27,17 @@ const OriginalLibDir: ?String = switch (builtin.os.tag) {
 };
 const DefaultDllNames = .{ "opengl32.dll", "vulkan-1.dll" };
 const DynLib = if (builtin.os.tag == .windows) common.WinDynLib else std.DynLib;
-/// SAFETY: initialized in `findDeshader()`
+/// zlinter-disable-next-line no_unsafe_undefined - initialized in `findDeshader()`
 var deshader_lib: DynLib = undefined;
-/// SAFETY: initialized in main()
+/// zlinter-disable-next-line no_unsafe_undefined - initialized in main()
 var this_dir: String = undefined;
 var will_show_gui = false;
 var yes_to_replace = false;
 var specified_libs_dir: ?String = null;
 var specified_deshader_path: ?String = null;
 
+// zlinter-disable require_doc_comment
+// zlinter-disable no_global_vars
 pub fn main(init: std.process.Init) !u8 {
     try common.init();
     defer common.deinit();
@@ -134,7 +136,7 @@ pub fn main(init: std.process.Init) !u8 {
                 log.err("Could not find deshaderVersion symbol in the Deshader Library.", .{});
                 return 2;
             };
-            // SAFETY: deshaderVersion assigns version through the pointer before use.
+            // zlinter-disable-next-line no_unsafe_undefined deshaderVersion assigns version through the pointer before use.
             var version: [*:0]const u8 = undefined;
             deshaderVersion(&version);
             var stdout_buf: [256]u8 = undefined;
@@ -254,7 +256,6 @@ pub fn main(init: std.process.Init) !u8 {
                         log.err("Could not find deshaderVersion symbol in the Deshader Library.", .{});
                         return error.DeshaderVersionNotFound;
                     };
-                    // SAFETY: assigned right after by the loader
                     var info: c.Dl_info = undefined;
                     if (c.dladdr(version_symbol, &info) == 0) {
                         return error.DlAddr;
@@ -500,7 +501,7 @@ fn dlopenAbsolute(p: String) !DynLib {
     return DynLib.open(p);
 }
 fn browseFile() ?String {
-    // SAFETY: assigned right after by NFD
+    // zlinter-disable-next-line no_unsafe_undefined - assigned right after by NFD
     var out_path: [*:0]c.nfdchar_t = undefined;
     // NFD-Extended's NFD_OpenDialog macro maps to NFD_OpenDialogU8(outPath, filterList, filterCount, defaultPath)
     const result: c.nfdresult_t = c.NFD_OpenDialog(@ptrCast(&out_path), null, 0, null);

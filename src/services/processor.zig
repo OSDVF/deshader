@@ -15,6 +15,10 @@
 //! ## Processor
 //! Provides `instruments` a mechanism for definition of `Inserts`, `OutputStorage`s, control and response variables.
 
+// zlinter-disable no_literal_args - this file is heavily WIP so the rules are kind of relaxed
+// zlinter-disable no_unused
+// zlinter-disable no_comment_out_code
+// zlinter-disable require_doc_comment
 const std = @import("std");
 const builtin = @import("builtin");
 const analyzer = @import("glsl_analyzer");
@@ -136,8 +140,6 @@ pub const Parsed = struct {
     }
 };
 
-pub const Result = struct {};
-
 // TODO remove this and use InstrumentProcessor from decls instead
 /// Payload of function prototypes for manipulating the shader code
 pub const Instrument = struct {
@@ -175,11 +177,11 @@ pub const ProgramChannels = struct {
     controls: std.AutoArrayHashMapUnmanaged(u64, *anyopaque) = .empty,
     responses: std.AutoArrayHashMapUnmanaged(u64, *anyopaque) = .empty,
 
-    pub fn getControl(self: @This(), comptime T: type, id: u64) ?T {
+    pub fn getControl(self: @This(), T: type, id: u64) ?T {
         return if (self.controls.get(id)) |p| @ptrCast(@alignCast(p)) else null;
     }
 
-    pub fn getResponse(self: @This(), comptime T: type, id: u64) ?T {
+    pub fn getResponse(self: @This(), T: type, id: u64) ?T {
         return if (self.responses.get(id)) |p| @ptrCast(@alignCast(p)) else null;
     }
 
@@ -225,7 +227,7 @@ pub const StageChannels = struct {
         self.diagnostics.deinit(allocator);
     }
 
-    pub fn getOrCreateControl(self: *@This(), allocator: std.mem.Allocator, comptime T: type, id: u64, default_value: T) !*T {
+    pub fn getOrCreateControl(self: *@This(), allocator: std.mem.Allocator, T: type, id: u64, default_value: T) !*T {
         return if (self.controls.get(id)) |p| @ptrCast(@alignCast(p)) else blk: {
             const p = try self.allocator.create(T);
             p.* = default_value;
@@ -234,11 +236,11 @@ pub const StageChannels = struct {
         };
     }
 
-    pub fn getControl(self: @This(), comptime T: type, id: u64) ?T {
+    pub fn getControl(self: @This(), T: type, id: u64) ?T {
         return if (self.controls.get(id)) |p| @ptrCast(@alignCast(p)) else null;
     }
 
-    pub fn getResponse(self: @This(), comptime T: type, id: u64) ?T {
+    pub fn getResponse(self: @This(), T: type, id: u64) ?T {
         return if (self.responses.get(id)) |p| @ptrCast(@alignCast(p)) else null;
     }
 
@@ -337,12 +339,12 @@ config: Config,
 //
 threads_total: usize = 1, // Product of all threads dimesions sizes
 /// Dimensions of the output buffer (vertex count / screen resolution / global threads count)
-// SAFETY: assigned in setup()
+// zlinter-disable-next-line no_unsafe_undefined - assigned in setup()
 threads: []usize = undefined,
 
 /// Offset of the last #extension or #version directive (if any was found)
 after_directives: usize = 0,
-// SAFETY: assigned in setup()
+// zlinter-disable-next-line no_unsafe_undefined - assigned in setup()
 arena: std.heap.ArenaAllocator = undefined,
 /// Node IDs of function declarations mapped by the function names. It will contain only declarations that have full body.
 functions: std.StringHashMapUnmanaged(NodeId) = .empty,
@@ -355,9 +357,9 @@ last_interface_location: usize = 0,
 last_uniform_decl: usize = 0,
 uses_dual_source_blend: bool = false,
 vulkan: bool = false,
-// SAFETY: assigned in setup()
+// zlinter-disable-next-line no_unsafe_undefined - assigned in setup()
 parsed: Parsed = undefined,
-// SAFETY: assigned in setup()
+// zlinter-disable-next-line no_unsafe_undefined - assigned in setup()
 rand: std.Random.DefaultPrng = undefined,
 scratch: std.AutoArrayHashMapUnmanaged(Instrument.ID, *anyopaque) = .empty,
 
@@ -807,20 +809,18 @@ pub fn addStorage(
     result.* = value;
     return result;
 }
-// zwanzig false positive: T is used in the returned struct (`value_ptr: *T`).
-// zwanzig-disable: unused-parameter
+
 pub fn VarResult(T: type) type {
     return struct {
         found_existing: bool,
         value_ptr: *T,
     };
 }
-// zwanzig-enable: unused-parameter
 
 fn varImpl(
     self: *@This(),
     id: u64,
-    comptime T: type,
+    T: type,
     default: ?T,
     source: *std.AutoArrayHashMapUnmanaged(u64, *anyopaque),
     program_source: ?*std.AutoArrayHashMapUnmanaged(u64, *anyopaque),
@@ -854,7 +854,7 @@ fn varImpl(
     }
 }
 
-pub fn controlVar(self: *@This(), id: u64, comptime T: type, program_wide: bool, default: ?T) !VarResult(T) {
+pub fn controlVar(self: *@This(), id: u64, T: type, program_wide: bool, default: ?T) !VarResult(T) {
     return varImpl(self, id, T, default, &self.config.stage.controls, if (program_wide) &self.config.program.controls else null);
 }
 
@@ -863,11 +863,11 @@ pub fn outChannel(self: *@This(), id: u64) ?*OutputStorage {
     return self.config.stage.out.get(id) orelse self.config.program.out.get(id);
 }
 
-pub fn scratchVar(self: *@This(), id: u64, comptime T: type, default: ?T) !VarResult(T) {
+pub fn scratchVar(self: *@This(), id: u64, T: type, default: ?T) !VarResult(T) {
     return varImpl(self, id, T, default, &self.scratch, null);
 }
 
-pub fn responseVar(self: *@This(), id: u64, comptime T: type, program_wide: bool, default: ?T) !VarResult(T) {
+pub fn responseVar(self: *@This(), id: u64, T: type, program_wide: bool, default: ?T) !VarResult(T) {
     return varImpl(self, id, T, default, &self.config.stage.responses, if (program_wide) &self.config.program.responses else null);
 }
 
@@ -1219,6 +1219,7 @@ const BlockOrStatement = union(enum) {
     block: analyzer.syntax.Block,
 };
 
+// zlinter-disable declaration_naming - Extractors are TitleCase
 const DoLoop = analyzer.syntax.Extractor(.statement, struct {
     keyword_do: analyzer.syntax.Token(.keyword_do),
     block: BlockOrStatement,
@@ -1237,6 +1238,8 @@ const WhileLoop = analyzer.syntax.Extractor(.statement, struct {
     condition_list: analyzer.syntax.ConditionList,
     block: BlockOrStatement,
 });
+
+// zlinter-enable declaration_naming
 
 /// Process a tree node recursively. Depth-first traversal.
 /// Performs type resolution and optionally runs instrumentation.
@@ -1803,12 +1806,12 @@ pub const Inserts = struct {
     };
     pub const Treap = std.Treap(Insert, Insert.order);
     inserts: Treap = .{},
-    /// SAFETY: assigned in init()
+    /// zlinter-disable-next-line no_unsafe_undefined - assigned in init()
     allocator: std.mem.Allocator = undefined,
 
-    /// SAFETY: assigned in init()
+    /// zlinter-disable-next-line no_unsafe_undefined - assigned in init()
     node_pool: std.heap.MemoryPool(Treap.Node) = undefined,
-    /// SAFETY: assigned in init()
+    /// zlinter-disable-next-line no_unsafe_undefined - assigned in init()
     lnode_pool: std.heap.MemoryPool(std.DoublyLinkedList.Node) = undefined,
 
     pub fn init(self: *@This(), allocator: std.mem.Allocator) void {
@@ -2098,6 +2101,8 @@ pub const OutputStorage = struct {
             y: usize = 0,
         };
 
+        // zlinter-disable field_naming - named after GL format specifiers
+        // zlinter-disable field_ordering - ordered by size, not by type
         pub const Format = enum {
             @"4U8",
             @"4F8",
@@ -2135,6 +2140,8 @@ pub const OutputStorage = struct {
             @"1U32",
             @"1I32",
             @"1F32",
+            // zlinter-enable field_naming
+            // zlinter-enable field_ordering
 
             /// Converts this GLSL format base type to Zig data type
             pub fn toBaseType(comptime self: @This()) type {

@@ -43,6 +43,7 @@ const ProgramPayload = declarations.shaders.ProgramPayload;
 const ExistsBehavior = declarations.shaders.ExistsBehavior;
 const Service = declarations.types.Service;
 
+// zlinter-disable max_positional_args
 pub export fn deshaderAcquireServiceGL() callconv(.c) ?*Service {
     return backends.gl.current.toOpaque(); // TODO locking
 }
@@ -353,6 +354,7 @@ pub export fn deshaderVersion(output: ?*[*:0]const u8) callconv(.c) void {
 //
 
 //#region Startup logic
+// zlinter-disable-next-line declaration_naming - DllMain is a Windows API function
 pub fn DllMain(
     instance: std.os.windows.HINSTANCE,
     reason: std.os.windows.DWORD,

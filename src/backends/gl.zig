@@ -18,6 +18,7 @@
 // TODO: support older OpenGL, GLES
 // https://github.com/msqrt/shader-printf
 // TODO: deleting objects
+// zlinter-disable no_literal_args - WIP code, so relaxed rules for now
 const std = @import("std");
 const builtin = @import("builtin");
 const gl = @import("gl");
@@ -76,7 +77,7 @@ const ContextState = struct {
             interleaved_components: gl.int = 0,
         } = .{},
     } = .{},
-    // SAFETY: assigned after the context is created
+    // zlinter-disable-next-line no_unsafe_undefined - assigned after the context is created
     proc_table: gl.ProcTable = undefined,
 
     replacement_attachment_textures: [32]gl.uint = @splat(0),
@@ -136,6 +137,7 @@ const ContextState = struct {
                                 .pixels = readback.data.ptr,
                             });
                         },
+                        // zlinter-disable-next-line require_exhaustive_enum_switch
                         else => unreachable, // TODO transform feedback
                     }
                 },
@@ -222,7 +224,7 @@ var waiter = common.Waiter(Request, Response){};
 /// The initial value is useful for comparing agains a different thread's service/context
 const no_service: *frontend = @ptrCast(@alignCast(@constCast(&null)));
 /// The global service instance which belongs to currently selected context.
-// SAFETY: assigned after a context is selected.
+// zlinter-disable-next-line no_unsafe_undefined - assigned after a context is selected.
 pub threadlocal var current: *frontend = no_service;
 
 // Functions to be wrapped by error handling
@@ -294,7 +296,6 @@ fn check() Error!void {
 }
 
 inline fn getInteger(parameter: gl.@"enum") Error!gl.int {
-    // SAFETY: assigned right after
     var result: gl.int = undefined;
     gl.GetIntegerv(parameter, (&result)[0..1]);
     try check();
@@ -302,7 +303,6 @@ inline fn getInteger(parameter: gl.@"enum") Error!gl.int {
 }
 
 inline fn getUinteger(parameter: gl.@"enum") Error!gl.uint {
-    // SAFETY: assigned right after
     var result: gl.int = undefined;
     gl.GetIntegerv(parameter, (&result)[0..1]);
     try check();
@@ -355,10 +355,10 @@ const Snapshot = struct {
                 var i: gl.uint = 0;
                 while (i < count) : (i += 1) {
                     const param: gl.@"enum" = gl.BUFFER_BINDING;
-                    // SAFETY: assigned right after by OpenGL
+
                     var binding: gl.uint = undefined; // get the binding number
                     gl.GetProgramResourceiv(program_ref, gl.SHADER_STORAGE_BLOCK, i, 1, (&param)[0..1], 1, null, @ptrCast(&binding));
-                    // SAFETY: assigned right after by OpenGL
+
                     var ref: gl.int = undefined;
                     gl.GetIntegeri_v(gl.SHADER_STORAGE_BUFFER_BINDING, binding, (&ref)[0..1]);
 
@@ -372,10 +372,10 @@ const Snapshot = struct {
             }
             {
                 // Images
-                // SAFETY: assigned right after by OpenGL
+
                 var count: gl.int = undefined;
                 gl.GetProgramiv(program_ref, gl.ACTIVE_UNIFORMS, @ptrCast(&count));
-                // SAFETY: assigned rght after by OpenGL
+
                 var max_length: gl.int = undefined;
                 gl.GetProgramiv(program_ref, gl.ACTIVE_UNIFORM_MAX_LENGTH, @ptrCast(&max_length));
                 if (count > 0 and gl.GetError() == gl.NO_ERROR) {
@@ -385,24 +385,20 @@ const Snapshot = struct {
                         common.allocator.free(name);
                     }
                     for (0..@intCast(count)) |i| {
-                        // SAFETY: assigned right after by OpenGL
                         var r: gl.@"enum" = undefined;
-                        // SAFETY: assigned right after by OpenGL
+
                         var size: gl.int = undefined;
                         gl.GetActiveUniform(program_ref, @intCast(i), max_length, @ptrCast(&name.len), &size, &r, name.ptr);
                         if (gl.GetError() != gl.NO_ERROR) continue;
                         if (size != 1) continue; // image uniforms have size 1
 
-                        // SAFETY: assigned right after by OpenGL
                         const location = gl.GetUniformLocation(program_ref, name.ptr);
                         if (location < 0) continue;
 
                         if (imageToTarget(@intCast(r))) |from_image| {
-                            // SAFETY: assigned right after by OpenGL
                             var unit: gl.int = undefined;
                             gl.GetUniformiv(program_ref, location, (&unit)[0..1]);
                             if (unit > 0) {
-                                // SAFETY: assigned right after by OpenGL
                                 var texture: gl.int = undefined;
                                 gl.GetIntegeri_v(gl.IMAGE_BINDING_NAME, @intCast(unit), @ptrCast(&texture));
                                 // If texture > 0, this will also prove that the uniform is a image
@@ -450,7 +446,6 @@ const Snapshot = struct {
                         }
                     } else continue;
 
-                    // SAFETY: assigned right after
                     var t: gl.int = undefined;
                     gl.GetFramebufferAttachmentParameteriv(gl.DRAW_FRAMEBUFFER, db, gl.FRAMEBUFFER_ATTACHMENT_OBJECT_TYPE, @ptrCast(&t));
 
@@ -459,7 +454,6 @@ const Snapshot = struct {
                         continue;
                     }
 
-                    // SAFETY: assigned right after by OpenGL
                     var name: gl.int = undefined;
                     gl.GetFramebufferAttachmentParameteriv(gl.DRAW_FRAMEBUFFER, db, gl.FRAMEBUFFER_ATTACHMENT_OBJECT_NAME, @ptrCast(&name));
 
@@ -504,16 +498,13 @@ const Snapshot = struct {
                         gl.RENDERBUFFER => {
                             gl.BindRenderbuffer(gl.RENDERBUFFER, @intCast(name));
 
-                            // SAFETY: assigned right below
                             var internal_format: gl.int = undefined;
                             gl.GetRenderbufferParameteriv(gl.RENDERBUFFER, gl.RENDERBUFFER_INTERNAL_FORMAT, (&internal_format)[0..1]);
-                            // SAFETY: assigned right below
                             var samples: gl.int = undefined;
                             gl.GetRenderbufferParameteriv(gl.RENDERBUFFER, gl.RENDERBUFFER_SAMPLES, (&samples)[0..1]);
 
                             const size = getRenderBufferSize();
 
-                            // SAFETY: assigned right below
                             var cache: gl.uint = undefined;
                             gl.GenRenderbuffers(1, (&cache)[0..1]);
                             gl.BindRenderbuffer(gl.RENDERBUFFER, cache);
@@ -580,7 +571,6 @@ const Snapshot = struct {
             } else {
                 gl.BindTexture(target, @intCast(texture));
                 if (texture != 0) {
-                    // SAFETY: assigned right after by OpenGL
                     var internal_format: gl.int = undefined;
                     gl.GetTexLevelParameteriv(target, level, gl.TEXTURE_INTERNAL_FORMAT, (&internal_format)[0..1]);
                     const format = internalFormatToFormat(@intCast(internal_format)) orelse return error.UnknownInternalFormat;
@@ -715,7 +705,6 @@ const Snapshot = struct {
                 while (it.next()) |buffer| {
                     gl.BindBuffer(gl.COPY_READ_BUFFER, buffer.value_ptr.*);
                     gl.BindBuffer(gl.COPY_WRITE_BUFFER, buffer.key_ptr.*);
-                    // SAFETY: assigned right below by OpenGL
                     var size: gl.int64 = 0;
                     gl.GetBufferParameteri64v(gl.COPY_READ_BUFFER, gl.BUFFER_SIZE, @ptrCast(&size));
                     log.debug("Restoring buffer {d} size {d}", .{ buffer.key_ptr.*, size });
@@ -859,7 +848,6 @@ const Snapshot = struct {
     };
 
     fn getGlParams(comptime Schema: type, comptime prefix: String) Schema {
-        // SAFETY: assigned right after by OpenGL
         var result: Schema = undefined;
         const schema_info = @typeInfo(Schema).@"struct";
         inline for (schema_info.field_names, schema_info.field_types) |field_name, field_type| {
@@ -876,10 +864,8 @@ const Snapshot = struct {
     }
 
     fn getGroupSizes() [3]gl.int {
-        // SAFETY: assigned right below
         var program_ref: gl.uint = undefined;
         gl.GetIntegerv(gl.CURRENT_PROGRAM, @ptrCast(&program_ref)); // GL API is stupid and uses GLint for GLuint
-        // SAFETY: assigned right below
         var group_sizes: [3]gl.int = undefined;
         gl.GetProgramiv(program_ref, gl.COMPUTE_WORK_GROUP_SIZE, &group_sizes);
         return group_sizes;
@@ -890,10 +876,10 @@ const Snapshot = struct {
     /// The returned list is sorted increasingly.
     pub fn getOutputInterface(program: gl.uint) !std.ArrayListUnmanaged(usize) {
         var out_interface = std.ArrayListUnmanaged(usize).empty;
-        // SAFETY: assigned right after by OpenGL
+
         var count: gl.int = undefined;
         gl.GetProgramInterfaceiv(program, gl.PROGRAM_OUTPUT, gl.ACTIVE_RESOURCES, @ptrCast(&count));
-        // SAFETY: assigned right after by OpenGL
+
         var max_length: gl.int = undefined;
         gl.GetProgramInterfaceiv(program, gl.PROGRAM_OUTPUT, gl.MAX_NAME_LENGTH, @ptrCast(&max_length));
         if (max_length <= 0) return out_interface;
@@ -922,9 +908,7 @@ const Snapshot = struct {
 
     // The renderbuffer must be bound to the target GL_RENDERBUFFER
     pub fn getRenderBufferSize() [2]gl.int {
-        // SAFETY: assigned right below
         var width: gl.int = undefined;
-        // SAFETY: assigned right below
         var height: gl.int = undefined;
         gl.GetRenderbufferParameteriv(gl.RENDERBUFFER, gl.RENDERBUFFER_WIDTH, (&width)[0..1]);
         gl.GetRenderbufferParameteriv(gl.RENDERBUFFER, gl.RENDERBUFFER_HEIGHT, (&height)[0..1]);
@@ -933,13 +917,12 @@ const Snapshot = struct {
     }
 
     pub fn getTextureSize(target: gl.@"enum", level: gl.int) [3]gl.int {
-        // SAFETY: assigned right after by OpenGL
         var width: gl.int = undefined;
         gl.GetTexLevelParameteriv(target, level, gl.TEXTURE_WIDTH, (&width)[0..1]);
-        // SAFETY: assigned right after by OpenGL
+
         var height: gl.int = undefined;
         gl.GetTexLevelParameteriv(target, level, gl.TEXTURE_HEIGHT, (&height)[0..1]);
-        // SAFETY: assigned right after by OpenGL
+
         var depth: gl.int = undefined;
         gl.GetTexLevelParameteriv(target, level, gl.TEXTURE_DEPTH, (&depth)[0..1]);
 
@@ -978,13 +961,12 @@ const Snapshot = struct {
             switch (shader_stage) {
                 .gl_fragment, .vk_fragment => {
                     // get GL_DRAW_BUFFERi
-                    // SAFETY: assigned right after by OpenGL
+
                     var max_draw_buffers: gl.uint = undefined;
                     gl.GetIntegerv(gl.MAX_DRAW_BUFFERS, @ptrCast(&max_draw_buffers));
                     {
                         var i: gl.@"enum" = 0;
                         while (i < max_draw_buffers) : (i += 1) {
-                            // SAFETY: assigned right after by OpenGL
                             var previous: gl.@"enum" = undefined;
                             gl.GetIntegerv(gl.DRAW_BUFFER0 + i, @ptrCast(&previous));
                             switch (previous) {
@@ -1082,7 +1064,6 @@ fn dispatchDebugCompute(
     comptime dispatch_func: anytype,
     d_args: anytype,
 ) void {
-    // SAFETY: assigned right after by OpenGL
     var program_ref: gl.uint = undefined;
     gl.GetIntegerv(gl.CURRENT_PROGRAM, @ptrCast(&program_ref)); // GL API is stupid and uses GLint for GLuint
 
@@ -1114,7 +1095,6 @@ fn dispatchDebugDraw(
     comptime dispatch_func: anytype,
     d_args: anytype,
 ) void {
-    // SAFETY: assigned right after by OpenGL
     var program_ref: gl.uint = undefined;
     gl.GetIntegerv(gl.CURRENT_PROGRAM, @ptrCast(&program_ref)); // GL API is stupid and uses GLint for GLuint
 
@@ -1546,7 +1526,7 @@ fn prepareStorage(instrumentation: decls.instrumentation.Result, snapshot: Snaps
         _ = unused_readback_refs.getOrPutAssumeCapacity(k);
     }
 
-    // SAFETY: assigned in the loop (maybe)
+    // zlinter-disable-next-line no_unsafe_undefined - assigned in the loop (maybe)
     var result: decls.instrumentation.PlatformParamsGL = undefined;
     const program = frontend.Shader.Program.fromOpaque(instrumentation.program);
     const p_state = &program.state.?;
@@ -1586,7 +1566,6 @@ fn prepareStorage(instrumentation: decls.instrumentation.Result, snapshot: Snaps
                             if (create_storage) {
                                 // Create a debug attachment for the framebuffer
                                 {
-                                    // SAFETY: assigned at the end of this block
                                     var new: gl.uint = undefined;
                                     gl.GenTextures(1, (&new)[0..1]);
                                     gl.BindTexture(gl.TEXTURE_2D, new);
@@ -1617,7 +1596,7 @@ fn prepareStorage(instrumentation: decls.instrumentation.Result, snapshot: Snaps
                                 gl.BindFramebuffer(gl.FRAMEBUFFER, result.fbo);
                                 log.debug("Created debug FBO {d}", .{result.fbo});
                                 //create depth and stencil attachment
-                                // SAFETY: assigned right after by OpenGL
+
                                 var depth_stencil: gl.uint = undefined;
                                 gl.GenRenderbuffers(1, (&depth_stencil)[0..1]);
                                 gl.BindRenderbuffer(gl.RENDERBUFFER, depth_stencil);
@@ -1659,7 +1638,6 @@ fn prepareStorage(instrumentation: decls.instrumentation.Result, snapshot: Snaps
                 },
                 .buffer => |buffer| {
                     if (create_storage) {
-                        // SAFETY: assigned at the end of this block
                         var new: gl.uint = undefined;
                         gl.GenBuffers(1, (&new)[0..1]);
                         gl.BindBufferBase(gl.SHADER_STORAGE_BUFFER, @intCast(buffer.binding), new);
@@ -1672,7 +1650,6 @@ fn prepareStorage(instrumentation: decls.instrumentation.Result, snapshot: Snaps
                         readback.value_ptr.ref = new; // cast to u64
 
                         if (common.logging.std_options.log_level == .debug) {
-                            // SAFETY: assigned right below
                             var size: gl.int = undefined;
                             gl.GetBufferParameteriv(gl.SHADER_STORAGE_BUFFER, gl.BUFFER_SIZE, @ptrCast(&size));
                             log.debug("{d} size {d} bytes", .{ new, size });
@@ -1803,17 +1780,16 @@ fn getGeneralParams(program_ref: gl.uint) !GeneralParams {
     // used bindings
     var used_buffers = std.ArrayListUnmanaged(usize).empty;
     // used indexes
-    // SAFETY: assigned right after by OpenGL
     var used_buffers_count: gl.int = undefined;
     gl.GetProgramInterfaceiv(program_ref, gl.SHADER_STORAGE_BLOCK, gl.ACTIVE_RESOURCES, @ptrCast(&used_buffers_count));
     var i: gl.int = 0;
     while (i < used_buffers_count) : (i += 1) { // for each buffer index
         const param: gl.@"enum" = gl.BUFFER_BINDING;
-        // SAFETY: assigned right after by OpenGL
+
         var binding: gl.uint = undefined; // get the binding number
         gl.GetProgramResourceiv(program_ref, gl.SHADER_STORAGE_BLOCK, @intCast(i), 1, @ptrCast(&param), 1, null, @ptrCast(&binding));
         // Get the buffer object bound to that point
-        // SAFETY: assigned right after by OpenGL
+
         var buffer: gl.int = undefined;
         gl.GetIntegeri_v(gl.SHADER_STORAGE_BUFFER_BINDING, binding, @ptrCast(&buffer));
 
@@ -1864,7 +1840,6 @@ fn getContextParams(program: *frontend.Shader.Program) !frontend.Shader.Program.
     const c_state = state.getPtr(current.context) orelse return error.NoState;
 
     // Check if transform feedback is active -> no fragment shader will be executed
-    // SAFETY: assigned right after by OpenGL
     var some_feedback_buffer: gl.int = undefined;
     gl.GetIntegerv(gl.TRANSFORM_FEEDBACK_BUFFER_BINDING, @ptrCast(&some_feedback_buffer));
     // TODO or check indexed_buffer_bindings[BufferType.TransformFeedback] != 0 ?
@@ -1876,7 +1851,6 @@ fn getContextParams(program: *frontend.Shader.Program) !frontend.Shader.Program.
     defer used_attachments.deinit(common.allocator);
 
     // NOTE we assume that all attachments that shader really uses are bound
-    // SAFETY: assigned right after by OpenGL
     var current_fbo: gl.uint = undefined;
     gl.GetIntegerv(gl.FRAMEBUFFER_BINDING, @ptrCast(&current_fbo));
 
@@ -1972,7 +1946,7 @@ inline fn glPtr(p: anytype) usize {
     };
 }
 
-fn FirstOrEmptyTuple(comptime T: type) type {
+fn FirstOrEmptyTuple(T: type) type {
     const fields = @typeInfo(T).@"struct";
     if (fields.field_types.len == 0) return @TypeOf(.{});
     return @Tuple(&.{fields.field_types[0]});
@@ -2029,6 +2003,7 @@ pub fn waiterServe() void {
     }
 }
 
+// zlinter-disable max_positional_args
 pub export fn glDispatchComputeGroupSizeARB(
     num_groups_x: gl.uint,
     num_groups_y: gl.uint,
@@ -2319,7 +2294,7 @@ pub fn parseIndirect(indirect: ?*const IndirectCommand) IndirectCommand {
     gl.GetIntegerv(gl.DRAW_INDIRECT_BUFFER_BINDING, @ptrCast(&buffer));
     if (buffer != 0) {
         // get the data from the buffer
-        // SAFETY: assigned right after by OpenGL
+
         var data: IndirectCommand = undefined;
         gl.GetBufferSubData(gl.DRAW_INDIRECT_BUFFER, @intCast(@intFromPtr(indirect)), @intCast(@sizeOf(IndirectCommand)), &data);
 
@@ -2398,7 +2373,7 @@ pub export fn glDrawTransformFeedback(mode: gl.@"enum", id: gl.uint) callconv(.c
     if (beginFrame()) {
         const query = state.getPtr(current.context).?.queries_xfb.items[0];
         // get GL_TRANSFORM_FEEDBACK_PRIMITIVES_WRITTEN
-        // SAFETY: assigned right after by OpenGL
+
         var primitiveCount: gl.int = undefined;
         gl.GetQueryObjectiv(query, gl.QUERY_RESULT, @ptrCast(&primitiveCount));
         dispatchDebugDraw(instrumentDraw, .{ primitiveCount, 1 }, gl.DrawTransformFeedback, .{ mode, id });
@@ -2415,7 +2390,7 @@ pub export fn glDrawTransformFeedbackInstanced(mode: gl.@"enum", id: gl.uint, in
     if (beginFrame()) {
         const query = state.getPtr(current.context).?.queries_xfb.items[0];
         // get GL_TRANSFORM_FEEDBACK_PRIMITIVES_WRITTEN
-        // SAFETY: assigned right after by OpenGL
+
         var primitiveCount: gl.int = undefined;
         gl.GetQueryObjectiv(query, gl.QUERY_RESULT, @ptrCast(&primitiveCount));
         dispatchDebugDraw(instrumentDraw, .{ primitiveCount, instanceCount }, gl.DrawTransformFeedbackInstanced, .{ mode, id, instanceCount });
@@ -2432,7 +2407,7 @@ pub export fn glDrawTransformFeedbackStream(mode: gl.@"enum", id: gl.uint, strea
     if (beginFrame()) {
         const query = state.getPtr(current.context).?.queries_xfb.items[stream];
         // get GL_TRANSFORM_FEEDBACK_PRIMITIVES_WRITTEN
-        // SAFETY: assigned right after by OpenGL
+
         var primitiveCount: gl.int = undefined;
         gl.GetQueryObjectiv(query, gl.QUERY_RESULT, @ptrCast(&primitiveCount));
         dispatchDebugDraw(instrumentDraw, .{ primitiveCount, 1 }, gl.DrawTransformFeedbackStream, .{ mode, id, stream });
@@ -2449,7 +2424,7 @@ pub export fn glDrawTransformFeedbackStreamInstanced(mode: gl.@"enum", id: gl.ui
     if (beginFrame()) {
         const query = state.getPtr(current.context).?.queries_xfb.items[stream];
         // get GL_TRANSFORM_FEEDBACK_PRIMITIVES_WRITTEN
-        // SAFETY: assigned right after by OpenGL
+
         var primitiveCount: gl.int = undefined;
         gl.GetQueryObjectiv(query, gl.QUERY_RESULT, @ptrCast(&primitiveCount));
         dispatchDebugDraw(
@@ -2498,10 +2473,10 @@ pub export fn glShaderSource(shader: gl.uint, count: gl.sizei, sources: [*][*:0]
         log.err("Failed to allocate memory for shader sources lengths: {any}", .{err});
         return;
     }).ptr else null;
-    // SAFETY: used only if `single_chunk` is true
+    // zlinter-disable-next-line no_unsafe_undefined - used only if `single_chunk` is true
     var total_length: usize = if (single_chunk) 0 else undefined;
 
-    // SAFETY: used only if `single_chunk` is true
+    // zlinter-disable-next-line no_unsafe_undefined - used only if `single_chunk` is true
     var merged: [:0]u8 = undefined;
     defer if (single_chunk) common.allocator.free(merged);
 
@@ -2592,7 +2567,6 @@ fn defaultCompileShader(s: *decls.types.Service, source: decls.shaders.StagePayl
     }
     gl.CompileShader(shader);
 
-    // SAFETY: assigned right after by OpenGL
     var info_length: gl.sizei = undefined;
     gl.GetShaderiv(shader, gl.INFO_LOG_LENGTH, @ptrCast(&info_length));
     if (info_length > 0) {
@@ -2622,7 +2596,6 @@ fn defaultCompileShader(s: *decls.types.Service, source: decls.shaders.StagePayl
             log.debug("{} original source {d}: {s}", .{ source.ref, i, part[0..if (source.lengths) |l| l[i] else std.mem.len(part)] });
         }
 
-        // SAFETY: assigned right after by OpenGL
         var success: gl.int = undefined;
         gl.GetShaderiv(shader, gl.COMPILE_STATUS, @ptrCast(&success));
         if (success == 0) {
@@ -2649,7 +2622,6 @@ fn defaultGetCurrentSource(s: *decls.types.Service, _: ?*anyopaque, ref: u64, _:
 
     const shader: gl.uint = @intCast(ref);
 
-    // SAFETY: assigned right after by OpenGL
     var length: gl.sizei = undefined;
     // TODO bind the correct context
     gl.GetShaderiv(shader, gl.SHADER_SOURCE_LENGTH, @ptrCast(&length));
@@ -2692,7 +2664,6 @@ fn defaultLink(s: *decls.types.Service, self: decls.shaders.ProgramPayload) call
     }
     gl.LinkProgram(program);
 
-    // SAFETY: assigned right after by OpenGL
     var info_length: gl.sizei = undefined;
     gl.GetProgramiv(program, gl.INFO_LOG_LENGTH, @ptrCast(&info_length));
     if (info_length > 0) {
@@ -2705,7 +2676,6 @@ fn defaultLink(s: *decls.types.Service, self: decls.shaders.ProgramPayload) call
         gl.GetProgramInfoLog(program, info_length, &info_length, info_log);
         log.info("Program {d}:{?s} info:\n{s}", .{ program, self.path, info_log });
 
-        // SAFETY: assigned right after by OpenGL
         var success: gl.int = undefined;
         gl.GetProgramiv(program, gl.LINK_STATUS, @ptrCast(&success));
         if (success == 0) {
@@ -2792,7 +2762,6 @@ pub export fn glCreateShaderProgramv(stage: gl.@"enum", count: gl.sizei, sources
     };
     defer common.allocator.free(new_platform_sources);
 
-    // SAFETY: assigned right after by OpenGL
     var source_count: c_int = undefined;
     gl.GetAttachedShaders(new_platform_program, count, &source_count, new_platform_sources.ptr);
     std.debug.assert(source_count == 1);
@@ -2923,7 +2892,6 @@ pub export fn glTexBuffer(target: gl.@"enum", internal_format: gl.@"enum", buffe
 
     gl.TexBuffer(target, internal_format, buffer);
     if (gl.GetError() == gl.NO_ERROR) {
-        // SAFETY: assigned right after
         var texture: gl.int = undefined;
         gl.GetIntegerv(gl.TEXTURE_BINDING_BUFFER, @ptrCast(&texture));
         if (texture > 0) {
@@ -2952,7 +2920,6 @@ pub export fn glTexImage2D(
     gl.TexImage2D(target, level, internal_format, width, height, border, format, _type, pixels);
     if (gl.GetError() == gl.NO_ERROR) {
         const c_state = state.getPtr(current.context) orelse return;
-        // SAFETY: assigned right below
         var texture: gl.int = undefined;
         gl.GetIntegerv(gl.TEXTURE_BINDING_2D, (&texture)[0..1]);
         c_state.tex_target.put(common.allocator, @intCast(texture), target) catch {};
@@ -2979,7 +2946,6 @@ pub export fn glTexImage3D(
     gl.TexImage3D(target, level, internal_format, width, height, depth, border, format, _type, pixels);
     if (gl.GetError() == gl.NO_ERROR) {
         const c_state = state.getPtr(current.context) orelse return;
-        // SAFETY: assigned right below
         var texture: gl.int = undefined;
         gl.GetIntegerv(gl.TEXTURE_BINDING_3D, (&texture)[0..1]);
         c_state.tex_target.put(common.allocator, @intCast(texture), target) catch {};
@@ -3005,7 +2971,6 @@ pub export fn glTexSubImage2D(
     gl.TexSubImage2D(target, level, xoffset, yoffset, width, height, format, _type, pixels);
     if (gl.GetError() == gl.NO_ERROR) {
         const c_state = state.getPtr(current.context) orelse return;
-        // SAFETY: assigned right below
         var texture: gl.int = undefined;
         gl.GetIntegerv(gl.TEXTURE_BINDING_2D, (&texture)[0..1]);
         c_state.tex_target.put(common.allocator, @intCast(texture), target) catch {};
@@ -3033,7 +2998,6 @@ pub export fn glTexSubImage3D(
     gl.TexSubImage3D(target, level, xoffset, yoffset, zoffset, width, height, depth, format, _type, pixels);
     if (gl.GetError() == gl.NO_ERROR) {
         const c_state = state.getPtr(current.context) orelse return;
-        // SAFETY: assigned right below
         var texture: gl.int = undefined;
         gl.GetIntegerv(gl.TEXTURE_BINDING_3D, (&texture)[0..1]);
         c_state.tex_target.put(common.allocator, @intCast(texture), target) catch {};
@@ -3058,7 +3022,6 @@ pub export fn glTexImage1D(
     gl.TexImage1D(target, level, internal_format, width, border, format, _type, pixels);
     if (gl.GetError() == gl.NO_ERROR) {
         const c_state = state.getPtr(current.context) orelse return;
-        // SAFETY: assigned right below
         var texture: gl.int = undefined;
         gl.GetIntegerv(gl.TEXTURE_BINDING_1D, (&texture)[0..1]);
         c_state.tex_target.put(common.allocator, @intCast(texture), target) catch {};
@@ -3081,7 +3044,6 @@ pub export fn glTexImage2DMultisample(
     gl.TexImage2DMultisample(target, samples, internal_format, width, height, fixed_sample_locations);
     if (gl.GetError() == gl.NO_ERROR) {
         const c_state = state.getPtr(current.context) orelse return;
-        // SAFETY: assigned right below
         var texture: gl.int = undefined;
         gl.GetIntegerv(gl.TEXTURE_BINDING_2D_MULTISAMPLE, (&texture)[0..1]);
         c_state.tex_target.put(common.allocator, @intCast(texture), target) catch {};
@@ -3105,7 +3067,6 @@ pub export fn glTexImage3DMultisample(
     gl.TexImage3DMultisample(target, samples, internal_format, width, height, depth, fixed_sample_locations);
     if (gl.GetError() == gl.NO_ERROR) {
         const c_state = state.getPtr(current.context) orelse return;
-        // SAFETY: assigned right below
         var texture: gl.int = undefined;
         gl.GetIntegerv(gl.TEXTURE_BINDING_3D, (&texture)[0..1]);
         c_state.tex_target.put(common.allocator, @intCast(texture), target) catch {};
@@ -3130,7 +3091,6 @@ pub export fn glCompressedTexImage2D(
     gl.CompressedTexImage2D(target, level, internal_format, width, height, border, image_size, data);
     if (gl.GetError() == gl.NO_ERROR) {
         const c_state = state.getPtr(current.context) orelse return;
-        // SAFETY: assigned right below
         var texture: gl.int = undefined;
         gl.GetIntegerv(gl.TEXTURE_BINDING_2D, (&texture)[0..1]);
         c_state.tex_target.put(common.allocator, @intCast(texture), target) catch {};
@@ -3156,7 +3116,6 @@ pub export fn glCompressedTexImage3D(
     gl.CompressedTexImage3D(target, level, internal_format, width, height, depth, border, image_size, data);
     if (gl.GetError() == gl.NO_ERROR) {
         const c_state = state.getPtr(current.context) orelse return;
-        // SAFETY: assigned right below
         var texture: gl.int = undefined;
         gl.GetIntegerv(gl.TEXTURE_BINDING_3D, (&texture)[0..1]);
         c_state.tex_target.put(common.allocator, @intCast(texture), target) catch {};
@@ -3182,7 +3141,6 @@ pub export fn glCompressedTexSubImage2D(
     gl.CompressedTexSubImage2D(target, level, xoffset, yoffset, width, height, format, image_size, data);
     if (gl.GetError() == gl.NO_ERROR) {
         const c_state = state.getPtr(current.context) orelse return;
-        // SAFETY: assigned right below
         var texture: gl.int = undefined;
         gl.GetIntegerv(gl.TEXTURE_BINDING_2D, (&texture)[0..1]);
         c_state.tex_target.put(common.allocator, @intCast(texture), target) catch {};
@@ -3210,7 +3168,6 @@ pub export fn glCompressedTexSubImage3D(
     gl.CompressedTexSubImage3D(target, level, xoffset, yoffset, zoffset, width, height, depth, format, image_size, data);
     if (gl.GetError() == gl.NO_ERROR) {
         const c_state = state.getPtr(current.context) orelse return;
-        // SAFETY: assigned right below
         var texture: gl.int = undefined;
         gl.GetIntegerv(gl.TEXTURE_BINDING_3D, (&texture)[0..1]);
         c_state.tex_target.put(common.allocator, @intCast(texture), target) catch {};
@@ -3279,7 +3236,6 @@ pub export fn glTexStorage1D(
     gl.TexStorage1D(target, levels, internal_format, width);
     if (gl.GetError() == gl.NO_ERROR) {
         const c_state = state.getPtr(current.context) orelse return;
-        // SAFETY: assigned right below
         var texture: gl.int = undefined;
         gl.GetIntegerv(gl.TEXTURE_BINDING_1D, (&texture)[0..1]);
         c_state.tex_target.put(common.allocator, @intCast(texture), target) catch {};
@@ -3301,7 +3257,6 @@ pub export fn glTexStorage2D(
     gl.TexStorage2D(target, levels, internal_format, width, height);
     if (gl.GetError() == gl.NO_ERROR) {
         const c_state = state.getPtr(current.context) orelse return;
-        // SAFETY: assigned right below
         var texture: gl.int = undefined;
         gl.GetIntegerv(gl.TEXTURE_BINDING_2D, (&texture)[0..1]);
         c_state.tex_target.put(common.allocator, @intCast(texture), target) catch {};
@@ -3324,7 +3279,6 @@ pub export fn glTexStorage3D(
     gl.TexStorage3D(target, levels, internal_format, width, height, depth);
     if (gl.GetError() == gl.NO_ERROR) {
         const c_state = state.getPtr(current.context) orelse return;
-        // SAFETY: assigned right below
         var texture: gl.int = undefined;
         gl.GetIntegerv(gl.TEXTURE_BINDING_3D, (&texture)[0..1]);
         c_state.tex_target.put(common.allocator, @intCast(texture), target) catch {};
@@ -3347,7 +3301,6 @@ pub export fn glTexStorage2DMultisample(
     gl.TexStorage2DMultisample(target, samples, internal_format, width, height, fixed_sample_locations);
     if (gl.GetError() == gl.NO_ERROR) {
         const c_state = state.getPtr(current.context) orelse return;
-        // SAFETY: assigned right below
         var texture: gl.int = undefined;
         gl.GetIntegerv(gl.TEXTURE_BINDING_2D_MULTISAMPLE, (&texture)[0..1]);
         c_state.tex_target.put(common.allocator, @intCast(texture), target) catch {};
@@ -3371,7 +3324,6 @@ pub export fn glTexStorage3DMultisample(
     gl.TexStorage3DMultisample(target, samples, internal_format, width, height, depth, fixed_sample_locations);
     if (gl.GetError() == gl.NO_ERROR) {
         const c_state = state.getPtr(current.context) orelse return;
-        // SAFETY: assigned right below
         var texture: gl.int = undefined;
         gl.GetIntegerv(gl.TEXTURE_BINDING_3D, (&texture)[0..1]);
         c_state.tex_target.put(common.allocator, @intCast(texture), target) catch {};
@@ -3526,7 +3478,7 @@ pub export fn glCompressedTextureSubImage3D(
         c_state.tex_target.put(common.allocator, @intCast(texture), format) catch {};
     }
 }
-
+// zlinter-enable max_positional_args
 //#endregion
 
 pub const errors = struct {
@@ -3645,14 +3597,12 @@ pub export fn glGetObjectLabel(_identifier: gl.@"enum", _name: gl.uint, _size: g
     }
 }
 
-fn hardCast(comptime T: type, val: anytype) T {
+fn hardCast(T: type, val: anytype) T {
     return @as(T, @ptrCast(@alignCast(@constCast(val))));
 }
 
 fn namedStringSourceAlloc(_: *decls.types.Service, _: ?*anyopaque, _: usize, path: ?CString, length: usize) callconv(.c) ?CString {
     if (path) |p| {
-
-        // SAFETY: assigned right after by OpenGL
         var result_len: gl.int = undefined;
         gl.GetNamedStringivARB(@intCast(length), p, gl.NAMED_STRING_LENGTH_ARB, &result_len);
         const result = common.allocator.allocSentinel(u8, @intCast(result_len), 0) catch |err| {
@@ -3700,6 +3650,7 @@ pub export fn glNamedStringARB(_type: gl.@"enum", _namelen: gl.int, _name: ?CStr
 ///
 /// id = 0xde5ade4 == 233156068 => add workspace
 /// id = 0xde5ade5 == 233156069 => remove workspace with the name specified in `buf` or remove all (when buf == null)
+// zlinter-disable-next-line max_positional_args - callback signature is fixed by OpenGL spec
 pub export fn glDebugMessageInsert(
     source: gl.@"enum",
     _type: gl.@"enum",
@@ -3775,11 +3726,11 @@ pub fn isProcLoaded(comptime proc: String) bool {
     return if (state.getPtr(current.context)) |s| @intFromPtr(@field(s.proc_table, proc)) != 0 else false;
 }
 
-fn VoidOrOptional(comptime t: type) type {
+fn VoidOrOptional(t: type) type {
     return if (t == void) void else ?t;
 }
 
-fn voidOrNull(comptime t: type) if (t == void) void else null {
+fn voidOrNull(t: type) if (t == void) void else null {
     if (t != void) return null;
 }
 
@@ -3839,7 +3790,7 @@ pub export fn glBufferData(_target: gl.@"enum", _size: gl.sizeiptr, _data: ?*con
 
 fn callConcatArgs(function: anytype, params: anytype, additional: anytype) ReturnType(@TypeOf(function)) {
     const ArgsT = std.meta.ArgsTuple(@typeInfo(@TypeOf(function)).pointer.child);
-    // SAFETY: assigned in the loop
+    // zlinter-disable-next-line no_unsafe_undefined - assigned in the loop
     var args_tuple: ArgsT = undefined;
     const params_len = @typeInfo(@TypeOf(params)).@"struct".field_types.len;
     const additional_len = @typeInfo(@TypeOf(additional)).@"struct".field_types.len;
@@ -3859,7 +3810,7 @@ fn callConcatArgs(function: anytype, params: anytype, additional: anytype) Retur
 fn callRestNull(function: anytype, params: anytype) ReturnType(@TypeOf(function)) {
     const ArgsT = std.meta.ArgsTuple(@typeInfo(@TypeOf(function)).pointer.child);
 
-    // SAFETY: assigned in the loop
+    // zlinter-disable-next-line no_unsafe_undefined - assigned in the loop
     var args_tuple: ArgsT = undefined;
     const params_len = @typeInfo(@TypeOf(params)).@"struct".field_types.len;
     inline for (0..@typeInfo(ArgsT).@"struct".field_types.len) |i| {
@@ -4100,7 +4051,8 @@ fn switchContext(gl_backend_union: loaders.GlBackend, ctx: *const anyopaque) ?*c
             const gl_backend = @field(loaders.APIs.gl, @tagName(backend));
             const make_current = gl_backend.make_current[0];
 
-            // SAFETY: assigned right after by OpenGL or let the function actually return undefined
+            // we want undefined vs null to be distinguishable in debug builds
+            // zlinter-disable-next-line no_unsafe_undefined - assigned right after by OpenGL or let the function actually return undefined
             var prev_context: ?*const anyopaque = undefined;
 
             if (gl_backend.get_current) |get_current| {
@@ -4181,7 +4133,7 @@ pub fn makeCurrent(comptime api: anytype, params: anytype, c: ?*const anyopaque)
                             return if (ex) |e| std.mem.span(e) else null;
                         }
                     };
-                    // SAFETY: assigned right after by OpenGL
+
                     var it = ExtensionInterator{ .num = undefined, .i = 0 };
                     gl.GetIntegerv(gl.NUM_EXTENSIONS, (&it.num)[0..1]);
                     break :check supportCheck(&it);

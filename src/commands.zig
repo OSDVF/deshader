@@ -6,6 +6,7 @@
 // This file is part of Deshader and is licensed under the
 // MIT + No Capture License (MITNC-1.1). See LICENSE.md for details.
 
+// zlinter-disable no_literal_args - this file is heavily WIP so the rules are kind of relaxed
 const std = @import("std");
 const builtin = @import("builtin");
 const positron = @import("positron");
@@ -47,9 +48,9 @@ pub var instance: ?*MutliListener = null;
 /// Manages network API listeners (HTTP and WebSocket)
 const ArgumentsMap = common.ArgumentsMap;
 const Command = struct {
-    r: ReturnType,
-    a: usize,
-    c: *const anyopaque,
+    return_type: ReturnType,
+    argument_count: usize,
+    command: *const anyopaque,
     free: ?*const anyopaque,
 
     fn dispatch(
@@ -70,129 +71,129 @@ const Command = struct {
             echo = seq;
         };
 
-        try switch (target_command.r) {
-            .Void => switch (target_command.a) {
+        try switch (target_command.return_type) {
+            .Void => switch (target_command.argument_count) {
                 0 => handle(
                     context,
-                    @as(*const fn () anyerror!void, @ptrCast(@alignCast(target_command.c)))(),
+                    @as(*const fn () anyerror!void, @ptrCast(@alignCast(target_command.command)))(),
                     echo,
                     @ptrCast(@alignCast(target_command.free)),
                 ),
                 1 => handle(
                     context,
-                    @as(*const fn (?ArgumentsMap) anyerror!void, @ptrCast(@alignCast(target_command.c)))(parsed_args),
+                    @as(*const fn (?ArgumentsMap) anyerror!void, @ptrCast(@alignCast(target_command.command)))(parsed_args),
                     echo,
                     @ptrCast(@alignCast(target_command.free)),
                 ),
                 2 => handle(
                     context,
-                    @as(*const fn (?ArgumentsMap, String) anyerror!void, @ptrCast(@alignCast(target_command.c)))(parsed_args, body),
+                    @as(*const fn (?ArgumentsMap, String) anyerror!void, @ptrCast(@alignCast(target_command.command)))(parsed_args, body),
                     echo,
                     @ptrCast(@alignCast(target_command.free)),
                 ),
                 else => unreachable,
             },
-            .String => switch (target_command.a) {
+            .String => switch (target_command.argument_count) {
                 0 => handle(
                     context,
-                    @as(*const fn () anyerror!String, @ptrCast(@alignCast(target_command.c)))(),
+                    @as(*const fn () anyerror!String, @ptrCast(@alignCast(target_command.command)))(),
                     echo,
                     @ptrCast(@alignCast(target_command.free)),
                 ),
                 1 => handle(
                     context,
-                    @as(*const fn (?ArgumentsMap) anyerror!String, @ptrCast(@alignCast(target_command.c)))(parsed_args),
+                    @as(*const fn (?ArgumentsMap) anyerror!String, @ptrCast(@alignCast(target_command.command)))(parsed_args),
                     echo,
                     @ptrCast(@alignCast(target_command.free)),
                 ),
                 2 => handle(
                     context,
-                    @as(*const fn (?ArgumentsMap, String) anyerror!String, @ptrCast(@alignCast(target_command.c)))(parsed_args, body),
+                    @as(*const fn (?ArgumentsMap, String) anyerror!String, @ptrCast(@alignCast(target_command.command)))(parsed_args, body),
                     echo,
                     @ptrCast(@alignCast(target_command.free)),
                 ),
                 else => unreachable,
             },
-            .CString => switch (target_command.a) {
+            .CString => switch (target_command.argument_count) {
                 0 => handle(
                     context,
-                    @as(*const fn () anyerror!CString, @ptrCast(@alignCast(target_command.c)))(),
+                    @as(*const fn () anyerror!CString, @ptrCast(@alignCast(target_command.command)))(),
                     echo,
                     @ptrCast(@alignCast(target_command.free)),
                 ),
                 1 => handle(
                     context,
-                    @as(*const fn (?ArgumentsMap) anyerror!CString, @ptrCast(@alignCast(target_command.c)))(parsed_args),
+                    @as(*const fn (?ArgumentsMap) anyerror!CString, @ptrCast(@alignCast(target_command.command)))(parsed_args),
                     echo,
                     @ptrCast(@alignCast(target_command.free)),
                 ),
                 2 => handle(
                     context,
-                    @as(*const fn (?ArgumentsMap, String) anyerror!CString, @ptrCast(@alignCast(target_command.c)))(parsed_args, body),
+                    @as(*const fn (?ArgumentsMap, String) anyerror!CString, @ptrCast(@alignCast(target_command.command)))(parsed_args, body),
                     echo,
                     @ptrCast(@alignCast(target_command.free)),
                 ),
                 else => unreachable,
             },
 
-            .CStringArray => switch (target_command.a) {
+            .CStringArray => switch (target_command.argument_count) {
                 0 => handle(
                     context,
-                    @as(*const fn () anyerror![]const CString, @ptrCast(@alignCast(target_command.c)))(),
+                    @as(*const fn () anyerror![]const CString, @ptrCast(@alignCast(target_command.command)))(),
                     echo,
                     @ptrCast(@alignCast(target_command.free)),
                 ),
                 1 => handle(
                     context,
-                    @as(*const fn (?ArgumentsMap) anyerror![]const CString, @ptrCast(@alignCast(target_command.c)))(parsed_args),
+                    @as(*const fn (?ArgumentsMap) anyerror![]const CString, @ptrCast(@alignCast(target_command.command)))(parsed_args),
                     echo,
                     @ptrCast(@alignCast(target_command.free)),
                 ),
                 2 => handle(
                     context,
-                    @as(*const fn (?ArgumentsMap, String) anyerror![]const CString, @ptrCast(@alignCast(target_command.c)))(parsed_args, body),
+                    @as(*const fn (?ArgumentsMap, String) anyerror![]const CString, @ptrCast(@alignCast(target_command.command)))(parsed_args, body),
                     echo,
                     @ptrCast(@alignCast(target_command.free)),
                 ),
                 else => unreachable,
             },
-            .StringArray => switch (target_command.a) {
+            .StringArray => switch (target_command.argument_count) {
                 0 => handle(
                     context,
-                    @as(*const fn () anyerror![]const String, @ptrCast(@alignCast(target_command.c)))(),
+                    @as(*const fn () anyerror![]const String, @ptrCast(@alignCast(target_command.command)))(),
                     echo,
                     @ptrCast(@alignCast(target_command.free)),
                 ),
                 1 => handle(
                     context,
-                    @as(*const fn (?ArgumentsMap) anyerror![]const String, @ptrCast(@alignCast(target_command.c)))(parsed_args),
+                    @as(*const fn (?ArgumentsMap) anyerror![]const String, @ptrCast(@alignCast(target_command.command)))(parsed_args),
                     echo,
                     @ptrCast(@alignCast(target_command.free)),
                 ),
                 2 => handle(
                     context,
-                    @as(*const fn (?ArgumentsMap, String) anyerror![]const String, @ptrCast(@alignCast(target_command.c)))(parsed_args, body),
+                    @as(*const fn (?ArgumentsMap, String) anyerror![]const String, @ptrCast(@alignCast(target_command.command)))(parsed_args, body),
                     echo,
                     @ptrCast(@alignCast(target_command.free)),
                 ),
                 else => unreachable,
             },
-            .StatusCode => switch (target_command.a) {
+            .StatusCode => switch (target_command.argument_count) {
                 0 => handle(
                     context,
-                    @as(*const fn () anyerror!std.http.Status, @ptrCast(@alignCast(target_command.c)))(),
+                    @as(*const fn () anyerror!std.http.Status, @ptrCast(@alignCast(target_command.command)))(),
                     echo,
                     @ptrCast(@alignCast(target_command.free)),
                 ),
                 1 => handle(
                     context,
-                    @as(*const fn (?ArgumentsMap) anyerror!std.http.Status, @ptrCast(@alignCast(target_command.c)))(parsed_args),
+                    @as(*const fn (?ArgumentsMap) anyerror!std.http.Status, @ptrCast(@alignCast(target_command.command)))(parsed_args),
                     echo,
                     @ptrCast(@alignCast(target_command.free)),
                 ),
                 2 => handle(
                     context,
-                    @as(*const fn (?ArgumentsMap, String) anyerror!std.http.Status, @ptrCast(@alignCast(target_command.c)))(
+                    @as(*const fn (?ArgumentsMap, String) anyerror!std.http.Status, @ptrCast(@alignCast(target_command.command)))(
                         parsed_args,
                         body,
                     ),
@@ -228,14 +229,14 @@ const json_options = std.json.Stringify.Options{ .whitespace = .minified, .emit_
 // various command providers
 http: ?*Provider = null,
 // TODO make this array safe with mutex
-// SAFETY: private variable assigned in the `start()` function
+// zlinter-disable-next-line no_unsafe_undefined - private variable assigned in the `start()` function
 ws: std.ArrayList(*websocket.Conn) = undefined,
 
 ws_configs: std.ArrayListUnmanaged(websocket.Config) = .empty,
 
 provide_thread: ?std.Thread = null,
 websocket_thread: ?std.Thread = null,
-// SAFETY: private variable assigned in the `start()` function
+// zlinter-disable-next-line no_unsafe_undefined - private variable assigned in the `start()` function
 provider_arena: std.heap.ArenaAllocator = undefined,
 secure: bool = false, //TODO use SSL
 break_mutex: std.Io.Mutex = .init,
@@ -372,7 +373,7 @@ pub fn stop(self: *@This()) void {
 // Implement various command backends
 //
 const Handler = struct {
-    // SAFETY: assigned hopefully before use in `action()`
+    // zlinter-disable-next-line no_unsafe_undefined - assigned hopefully before use in `action()`
     var writer: httpz.Response.Writer = undefined;
 
     fn log(level: std.log.Level, scope: String, message: String) void {
@@ -399,7 +400,7 @@ const Handler = struct {
             .req = &req,
             .res = &res,
             .handler = handler,
-            // SAFETY: assigned in the next if;
+            // zlinter-disable-next-line no_unsafe_undefined - assigned in the next if;
             .middlewares = undefined,
             .dispatchable_action = dispatchable_action,
         };
@@ -634,7 +635,7 @@ fn stringToBool(val: ?String) bool {
     return val != null and (std.ascii.eqlIgnoreCase(val.?, "true") or (val.?.len == 1 and val.?[0] == '1'));
 }
 
-fn getInnerType(comptime t: type) struct { type: type, isOptional: bool } {
+fn getInnerType(t: type) struct { type: type, isOptional: bool } {
     return switch (@typeInfo(t)) {
         .optional => |opt| .{ .type = opt.child, .isOptional = true },
         else => .{ .type = t, .isOptional = false },
@@ -642,6 +643,7 @@ fn getInnerType(comptime t: type) struct { type: type, isOptional: bool } {
 }
 
 pub const Event = union(enum) {
+    // zlinter-disable field_naming - these are named after the DAP spec
     breakpoint: dap.BreakpointEvent,
     connected,
     close,
@@ -660,6 +662,8 @@ pub const Event = union(enum) {
     stopOnDataBreakpoint: usize,
     stopOnFunction: String,
     thread: dap.ThreadEvent,
+
+    // zlinter-enable field_naming
 
     pub fn jsonStringify(self: @This(), jw: anytype) !void {
         switch (self) { // do not include the event name
@@ -746,7 +750,7 @@ pub fn hasClient(self: @This()) bool {
 }
 
 /// Parse single parameter value
-fn parseValue(comptime T: type, value: ?String, allocator: std.mem.Allocator) !T {
+fn parseValue(T: type, value: ?String, allocator: std.mem.Allocator) !T {
     const inner = getInnerType(T);
     if (value) |v| {
         return switch (@typeInfo(inner.type)) {
@@ -785,20 +789,18 @@ fn parseValue(comptime T: type, value: ?String, allocator: std.mem.Allocator) !T
     }
 }
 
-// zwanzig false positive: T is used in the returned struct (`value: T`).
-// zwanzig-disable: unused-parameter
 fn Result(T: type) type {
     return struct {
         value: T,
         arena: std.heap.ArenaAllocator,
     };
 }
-// zwanzig-enable: unused-parameter
+
 fn parseArgs(comptime R: type, args: ?ArgumentsMap) !Result(R) {
     var arena = std.heap.ArenaAllocator.init(common.allocator);
     const result_type = getInnerType(R);
     if (args) |sure_args| {
-        // SAFETY: will be filled in the inline for loop
+        // zlinter-disable-next-line no_unsafe_undefined - will be filled in the inline for loop
         var result_payload: result_type.type = undefined;
         if (sure_args.count() == 0) {
             if (result_type.isOptional) {
@@ -824,7 +826,9 @@ fn parseArgs(comptime R: type, args: ?ArgumentsMap) !Result(R) {
 // TODO: rewrite to sysfs-like interface
 /// ## Deshader Commands System
 /// Defines an abstract interface for controlling Deshader externally through a network API
+/// Commands are documented in [COMMANDS.md](guide/Commands.md)
 pub const commands = struct {
+    // zlinter-disable require_doc_comment - documented in guide/Commands.md
     /// Continues to the next breakpoint
     pub fn @"continue"(args: ?ArgumentsMap) !void {
         const in_params = try parseArgs(dap.ContinueArguments, args);
@@ -1643,7 +1647,7 @@ pub const commands = struct {
                     @field(setting_vars, name) = b_val;
                 }
 
-                fn setInt(comptime name: String, comptime T: type, target_val: ?String) !void {
+                fn setInt(comptime name: String, T: type, target_val: ?String) !void {
                     @field(setting_vars, name) = try std.fmt.parseInt(T, target_val orelse "", 0);
                 }
 
@@ -1680,7 +1684,7 @@ pub const commands = struct {
             const return_type = @typeInfo(@TypeOf(command)).@"fn".return_type.?;
             const error_union = @typeInfo(return_type).error_union;
             command_array[i] = .{ function, Command{
-                .r = switch (error_union.payload) {
+                .return_type = switch (error_union.payload) {
                     void => Command.ReturnType.Void,
                     String => Command.ReturnType.String,
                     CString => Command.ReturnType.CString,
@@ -1690,8 +1694,8 @@ pub const commands = struct {
                     else => @compileError("Command " ++ function ++
                         " has invalid return type. Only void, string, string array, string set, and http status code are available."),
                 },
-                .a = @typeInfo(@TypeOf(command)).@"fn".param_types.len,
-                .c = &command,
+                .argument_count = @typeInfo(@TypeOf(command)).@"fn".param_types.len,
+                .command = &command,
                 .free = if (@hasDecl(free_funcs, function)) &@field(free_funcs, function) else null,
             } };
         }

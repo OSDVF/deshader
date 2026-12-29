@@ -46,10 +46,12 @@ const storage = @This();
 ///     pub const Ref = enum { _ }; // or `usize` or ...
 ///     ref: Ref
 /// ```
+// zlinter-disable field_naming - the types are renamed inside the function
 pub fn Storage(comptime config: struct { stored: type, nested: type, container: type }) type {
     const Stored = config.stored;
     const Nested = config.nested;
     const Container = config.container;
+    // zlinter-enable field_naming
     return struct {
         pub const Self = @This();
         pub const ListOptions = struct {
@@ -119,7 +121,7 @@ pub fn Storage(comptime config: struct { stored: type, nested: type, container: 
                     };
                     maybe_ptr.value_ptr.* = new;
                 }
-                // SAFETY: meant to be initialiazed by the caller
+                // zlinter-disable-next-line no_unsafe_undefined - meant to be initialiazed by the caller
                 try maybe_ptr.value_ptr.*.parts.append(self.allocator, undefined);
                 const new_index = maybe_ptr.value_ptr.*.parts.items.len - 1;
                 return AppendUntaggedResult{
@@ -606,6 +608,7 @@ pub fn Storage(comptime config: struct { stored: type, nested: type, container: 
         }
 
         /// Returns the pointer to the created untagged resource, with UNDEFINED content
+        // zlinter-disable-next-line declaration_naming - false positive
         pub const createUntagged = if (IsParted) struct {
             fn c(self: *Self, ref: Stored.Ref, count: usize) !*Container {
                 return try self.createUntaggedImpl(ref, count);
@@ -632,7 +635,7 @@ pub fn Storage(comptime config: struct { stored: type, nested: type, container: 
                 maybe_ptr.value_ptr.* = new;
             }
             if (IsParted) {
-                // SAFETY: should be handled by the caller
+                // zlinter-disable-next-line no_unsafe_undefined - should be handled by the caller
                 try maybe_ptr.value_ptr.*.parts.appendNTimes(self.allocator, undefined, count);
                 return maybe_ptr.value_ptr.*;
             } else return maybe_ptr.value_ptr.*;
@@ -1002,7 +1005,7 @@ pub fn Storage(comptime config: struct { stored: type, nested: type, container: 
                     new_file.value_ptr.* = StoredTag{
                         .name = name_dupe,
                         .parent = dir,
-                        // SAFETY: meant to be initialiazed by the caller
+                        // zlinter-disable-next-line no_unsafe_undefined - meant to be initialiazed by the caller
                         .target = if (Stored == void) {
                             // void Stored has no target
                         } else undefined,
@@ -1360,7 +1363,7 @@ pub const MetaFile = enum {
     diagnostics,
 };
 /// `T` must have a `Ref` declaration
-pub fn Locator(comptime T: type) type {
+pub fn Locator(T: type) type {
     return struct {
         meta: ?MetaFile = null,
         name: Name,

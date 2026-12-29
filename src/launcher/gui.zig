@@ -245,7 +245,7 @@ pub fn createEditorProvider(port: u16, options: struct { commands_uri: ?String, 
 pub const EditorProviderError = error{ AlreadyRunning, NotRunning };
 
 pub var global_provider: ?*Provider = null;
-// SAFETY: assigned by the serverStart function
+// zlinter-disable-next-line no_unsafe_undefined - assigned by the serverStart function
 var base_url: ZString = undefined;
 pub fn serverStart(port: u16, options: struct { commands_url: ?String, lsp_host: ?String }) !void {
     if (global_provider != null) {
@@ -288,7 +288,7 @@ pub var gui_process: if (builtin.os.tag == .windows) ?std.Thread else ?std.proce
 var gui_mutex: std.Io.Mutex = .init;
 var gui_shutdown: std.Io.Condition = .init;
 var state = extended_wv.State{
-    // SAFETY: assigned by the GUI process
+    // zlinter-disable-next-line no_unsafe_undefined - assigned by the GUI process
     .view = undefined,
 };
 

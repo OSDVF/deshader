@@ -3,6 +3,7 @@ const builtin = @import("builtin");
 
 const String = []const u8;
 
+// zlinter-disable require_exhaustive_enum_switch
 pub fn archToVcpkg(t: std.Target.Cpu.Arch) String {
     return switch (t) {
         .x86_64 => "x64",

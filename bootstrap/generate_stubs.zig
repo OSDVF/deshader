@@ -38,6 +38,7 @@ pub fn addGenerateStubs(b: *std.Build, short_names: bool) !*std.Build.Step.Run {
     return run;
 }
 
+// zwanzig-disable-next-line require_doc_comment
 pub fn main(init: std.process.Init) !void {
     const allocator = init.gpa;
 

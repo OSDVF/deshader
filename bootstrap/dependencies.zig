@@ -34,7 +34,6 @@ pub fn init(b: *std.Build, name: String, target: std.Target, env: std.process.En
 
 pub fn initSubprocess(self: *@This(), argv: []const String, cwd: ?String) !std.process.SpawnOptions {
     return .{
-        // SAFETY: available after spawn
         .argv = argv,
         .cwd = if (cwd) |c| .{ .path = c } else .inherit,
         .environ_map = self.env_map,
@@ -68,7 +67,6 @@ pub fn editor(self: *@This()) !void {
     const b = self.step.owner;
 
     // Check for Bun
-    // SAFETY: runAllowFail initializes exit_code before it is read.
     var exit_code: u8 = undefined;
     if (b.runAllowFail(&.{ "bun", "--version" }, &exit_code, .inherit)) |output| check: {
         const version = std.SemanticVersion.parse(std.mem.trim(u8, output, " \t\n")) catch |err| {

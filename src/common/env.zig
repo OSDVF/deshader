@@ -12,10 +12,12 @@ const builtin = @import("builtin");
 
 const c = @import("c_sys");
 
-/// SAFETY: call init() to assign
+// zlinter-disable: no_gloal_vars
+/// zlinter-disable-next-line no_unsafe_undefined - call init() to assign
 var env: std.process.Environ.Map = undefined;
-/// SAFETY: call init() to assign
+/// zlinter-disable-next-line no_unsafe_undefined - call init() to assign
 var allocator: std.mem.Allocator = undefined;
+// zlinter-enable: no_gloal_vars
 
 pub fn init(allocat: std.mem.Allocator) !void {
     const environ: std.process.Environ = .{ .block = if (builtin.target.os.tag == .windows)

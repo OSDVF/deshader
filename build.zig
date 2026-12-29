@@ -24,9 +24,7 @@ const String = []const u8;
 const log = std.log.scoped(.DeshaderBuild);
 // https://developer.apple.com/documentation/macos-release-notes/macos-big-sur-11_0_1-release-notes#Kernel
 const hasDylibCache = builtin.target.os.isAtLeast(.macos, .{ .major = 11, .minor = 0, .patch = 1 }) orelse false;
-// SAFETY: assigned when created
 var dependencies_step: Dependencies = undefined;
-// SAFETY: assigned very early in build()
 var build_options: Options = undefined;
 
 pub fn build(b: *std.Build) !void {
@@ -1431,6 +1429,7 @@ fn pathExists(io: std.Io, path: String) ?String {
     }
 }
 
+// zlinter-disable require_exhaustive_enum_switch - do not require all archs to be listed
 fn hostToTargetPath(
     alloc: std.mem.Allocator,
     io: std.Io,

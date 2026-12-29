@@ -16,7 +16,7 @@ pub fn Waiter(comptime Request: type, comptime Response: type) type {
     return struct {
         eaten: std.Io.Condition = .init,
         eaten_mutex: std.Io.Mutex = .init,
-        /// SAFETY: the default value should not be read
+        /// zlinter-disable-next-line no_unsafe_undefined - the default value should not be read
         payload: Payload = .{ .Response = undefined },
 
         /// To be used by the producer when it wants to wait for a request
