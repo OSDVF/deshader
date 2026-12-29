@@ -28,6 +28,10 @@
             .url = "git+https://github.com/allyourcodebase/nativefiledialog-extended.git#5a51b66eca1301b5306e840ebb1df5d04ba1949a",
             .hash = "nativefiledialog_extended-1.4.1-_pDry4QsAACUmBCmTjglB-6bGdRJVNhVssqFW2jVmFan",
         },
+        .compress = .{
+            .url = "git+https://github.com/OSDVF/compress.git#a5cbce1d6a17284e0a2575120aa48fb79cdfc983",
+            .hash = "compress-0.1.0-bedAEEUNAADiqK_R3If9QGrRT7W3e4ODeEstyBXcS3uw",
+        },
         .positron = .{
             .path = "libs/positron",
         },
