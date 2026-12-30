@@ -69,6 +69,10 @@ pub const null_trace = std.lang.StackTrace{
 
 var threaded: std.Io.Threaded = undefined;
 
+/// Initializes global common services, including GPA allocator, environment variables, and I/O threaded context.
+/// Errors:
+/// - `std.mem.Allocator.Error`: Returned when memory allocation for environment setup or I/O state fails.
+/// - `std.Io.Threaded.Error`: Returned if threaded I/O initialization fails.
 pub fn init() !void {
     if (!initialized) {
         allocator = gpa.allocator();
@@ -79,6 +83,7 @@ pub fn init() !void {
     }
 }
 
+/// Deinitializes global common services, releasing environment variables, threaded I/O context, and allocator resources.
 pub fn deinit() void {
     if (self_exe) |path| {
         allocator.free(path);

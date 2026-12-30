@@ -18,12 +18,17 @@ pub fn EventDispatcher(Event: type, comptime Async: bool) type {
 
         const Self = @This();
         pub const GenericListener = Listener(?*anyopaque);
-        // zlinter-disable require_doc_comment
+        /// Event listener function signature type definition.
+        /// - `Context`: Type of the listener's user-provided context pointer.
         pub fn Listener(Context: type) type {
             return fn (context: Context, event: Event, allocator: std.mem.Allocator) anyerror!void;
         }
 
         /// `context` must be a pointer. Pass `null` for no context. The listener then must have the first argument as `_: ?*const anyopaque`.
+        /// - `context`: User-provided pointer or `null` to pass into the listener.
+        /// - `listener`: Function pointer implementing the event listener callback.
+        /// Errors:
+        /// - `std.mem.Allocator.Error`: Returned when appending the listener to the internal list fails.
         pub fn addListener(self: *@This(), context: anytype, listener: *const Listener(PointerOrNull(@TypeOf(context)))) !void {
             try self.listeners.append(
                 self.allocator,
@@ -32,6 +37,10 @@ pub fn EventDispatcher(Event: type, comptime Async: bool) type {
         }
 
         /// Usable only for sync buses.
+        /// - `event`: Event instance to dispatch immediately.
+        /// Errors:
+        /// - `std.mem.Allocator.Error`: Returned when initializing the arena allocator.
+        /// - `anyerror`: Returned if any listener fails while handling the event.
         pub fn dispatch(self: *Self, event: Event) !void {
             var arena = std.heap.ArenaAllocator.init(self.allocator);
             defer arena.deinit();
@@ -41,6 +50,7 @@ pub fn EventDispatcher(Event: type, comptime Async: bool) type {
         }
 
         /// Usable only by sync buses
+        /// - `event`: Event instance to dispatch immediately.
         pub fn dispatchNoThrow(self: *Self, event: Event) void {
             var arena = std.heap.ArenaAllocator.init(self.allocator);
             defer arena.deinit();
@@ -54,6 +64,10 @@ pub fn EventDispatcher(Event: type, comptime Async: bool) type {
 
         /// Usable only by async buses.
         /// The arena will be freed after the queue is emptied.
+        /// - `event`: Event instance to queue.
+        /// - `arena`: Arena allocator associated with the event lifecycle.
+        /// Errors:
+        /// - `std.mem.Allocator.Error`: Returned when appending the event to the asynchronous queue fails.
         pub fn dispatchAsync(self: *Self, event: Event, arena: std.heap.ArenaAllocator) !void {
             try self.queue.append(
                 self.allocator,
@@ -68,6 +82,9 @@ pub fn EventDispatcher(Event: type, comptime Async: bool) type {
         }
 
         /// Usable only by async buses.
+        /// Errors:
+        /// - `std.mem.Allocator.Error`: Returned if memory operations fail during queue processing.
+        /// - `anyerror`: Returned if any listener encounters an error handling a queued event.
         pub fn processQueue(self: *Self) !void {
             while (self.queue.popOrNull()) |event| {
                 defer event.arena.deinit();
@@ -111,12 +128,15 @@ pub fn EventDispatcher(Event: type, comptime Async: bool) type {
             return null;
         }
 
+        /// Initializes an EventDispatcher instance.
+        /// - `allocator`: Memory allocator used for internal lists and queues.
         pub fn init(allocator: std.mem.Allocator) @This() {
             return @This(){
                 .allocator = allocator,
             };
         }
 
+        /// Deinitializes the EventDispatcher instance, releasing all listeners and queued events.
         pub fn deinit(self: *@This()) void {
             self.listeners.deinit(self.allocator);
             if (Async) self.queue.deinit(self.allocator);

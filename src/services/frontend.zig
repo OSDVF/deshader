@@ -138,6 +138,11 @@ state: std.AutoHashMapUnmanaged(Shader.Stage.Ref, Shader.Stage.State) = .empty,
 support: Processor.Config.Capabilities = .{ .buffers = false, .include = true, .all_once = false },
 force_support: bool = false,
 
+/// Initializes static runtime frontend resources and initializes the underlying glslang process.
+/// - `allocator`: Memory allocator used for static hash maps and specification loading.
+/// Errors:
+/// - `error.GLSLang`: Returned if `glslang_initialize_process()` fails to initialize the glslang library.
+/// - `std.mem.Allocator.Error`: Returned if memory allocation for hash maps or parsing specifications fails.
 pub fn initStatic(allocator: std.mem.Allocator) !void {
     available_data = @TypeOf(available_data).init(allocator);
     data_breakpoints = @TypeOf(data_breakpoints).init(allocator);
