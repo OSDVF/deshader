@@ -94,6 +94,7 @@ const ContextState = struct {
     /// Queues the event to be sent to the Command System.
     pub fn addEvent(self: *@This(), event: Commands.Event) !void {
         const arena = std.heap.ArenaAllocator.init(common.allocator);
+        errdefer arena.deinit();
         try self.events.dispatchAsync(event, arena);
     }
 
@@ -340,8 +341,11 @@ const Snapshot = struct {
             const program_ref = program.ref.cast(gl.uint);
 
             var buffers = ObjectCache.empty;
+            errdefer buffers.deinit(common.allocator);
             var renderbuffers = ObjectCache.empty;
+            errdefer renderbuffers.deinit(common.allocator);
             var textures = TextureCache.empty;
+            errdefer textures.deinit(common.allocator);
 
             // query program interface
             { // Buffers
@@ -871,6 +875,7 @@ const Snapshot = struct {
     /// The returned list is sorted increasingly.
     pub fn getOutputInterface(program: gl.uint) !std.ArrayList(usize) {
         var out_interface = std.ArrayList(usize).empty;
+        errdefer out_interface.deinit(common.allocator);
 
         var count: gl.int = undefined;
         gl.GetProgramInterfaceiv(program, gl.PROGRAM_OUTPUT, gl.ACTIVE_RESOURCES, @ptrCast(&count));
@@ -1774,6 +1779,7 @@ const GeneralParams = struct {
 fn getGeneralParams(program_ref: gl.uint) !GeneralParams {
     // used bindings
     var used_buffers = std.ArrayList(usize).empty;
+    errdefer used_buffers.deinit(common.allocator);
     // used indexes
     var used_buffers_count: gl.int = undefined;
     gl.GetProgramInterfaceiv(program_ref, gl.SHADER_STORAGE_BLOCK, gl.ACTIVE_RESOURCES, @ptrCast(&used_buffers_count));

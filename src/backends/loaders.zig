@@ -409,6 +409,7 @@ pub fn loadGlLib() !void {
     const customLib = common.env.get(common.env_prefix ++ "GL_LIBS");
     {
         var names: std.ArrayList(String) = .empty;
+        errdefer names.deinit(common.allocator);
         if (customLib) |lib_name| {
             var split = std.mem.splitScalar(u8, lib_name, ':');
             while (split.next()) |name| {
@@ -419,6 +420,7 @@ pub fn loadGlLib() !void {
     }
     const customProcLoaders = common.env.get(common.env_prefix ++ "GL_PROC_LOADERS");
     var names: std.ArrayList(String) = .empty;
+    errdefer names.deinit(common.allocator);
     if (customProcLoaders != null) {
         var it = std.mem.splitScalar(u8, customProcLoaders.?, ':');
         while (it.next()) |name| {

@@ -295,7 +295,8 @@ pub fn build(b: *std.Build) !void {
     c_commands.addIncludePath(b.path("src/declarations"));
     deshader_module.addImport("c_commands", c_commands.mod);
 
-    const deshader_dependent_dlls: std.ArrayList(String) = .empty;
+    var deshader_dependent_dlls: std.ArrayList(String) = .empty;
+    errdefer deshader_dependent_dlls.deinit(b.allocator);
 
     // Websocket
     const websocket_dependency = b.dependency("websocket", .{ .target = target, .optimize = optimize });
@@ -470,6 +471,7 @@ pub fn build(b: *std.Build) !void {
         break :configure run_symbol_enum;
     } else null;
     var all_libraries = std.ArrayList([]const u8).empty;
+    errdefer all_libraries.deinit(b.allocator);
     try all_libraries.appendSlice(b.allocator, gl_lib_names);
     try all_libraries.append(b.allocator, vulkan_lib_name);
     if (build_options.custom_library != null) {

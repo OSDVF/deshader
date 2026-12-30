@@ -331,6 +331,7 @@ pub fn guard(
 
 fn generateConstructor(processor: *Processor, user_type: sema.Scope.Fields, context: *Processor.TraverseContext) !String {
     var constructor = std.ArrayList(u8).empty;
+    errdefer constructor.deinit(processor.config.allocator);
     var constructor_writer: std.Io.Writer.Allocating = .fromArrayList(processor.config.allocator, &constructor);
     errdefer constructor_writer.deinit();
     const writer = &constructor_writer.writer;

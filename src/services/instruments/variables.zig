@@ -600,6 +600,7 @@ pub fn scopes(channels: *Processor.ProgramChannels, allocator: std.mem.Allocator
     const snapshot = r.dump.items[index];
 
     var result = std.ArrayList(debug.Scope).empty;
+    errdefer result.deinit(allocator);
     for (snapshot.items, 0..) |scope, scope_i| {
         try result.append(allocator, .{ // TODO parent function scopes
             .name = "Locals",
@@ -635,6 +636,7 @@ pub fn variables(allocator: std.mem.Allocator, shader: Frontend.Running.Locator,
     }
 
     var result = std.ArrayList(debug.Variable).empty;
+    errdefer result.deinit(allocator);
     const snapshot = r.dump.items[index];
     const s_scope = snapshot.items[scope.second()];
 

@@ -798,6 +798,7 @@ fn Result(T: type) type {
 
 fn parseArgs(R: type, args: ?ArgumentsMap) !Result(R) {
     var arena = std.heap.ArenaAllocator.init(common.allocator);
+    errdefer arena.deinit();
     const result_type = getInnerType(R);
     if (args) |sure_args| {
         // zlinter-disable-next-line no_unsafe_undefined - will be filled in the inline for loop
@@ -952,6 +953,7 @@ pub const commands = struct {
 
     fn getPossibleBreakpointsAlloc(positions: []const analyzer.lsp.Position, params: dap.BreakpointLocationArguments) ![]dap.BreakpointLocation {
         var result = std.ArrayList(dap.BreakpointLocation).empty;
+        errdefer result.deinit(common.allocator);
         // for (ranges) |range| {
         //     if (range.start.line < params.line) {
         //         continue;
@@ -1254,6 +1256,7 @@ pub const commands = struct {
             running_to_send.deinit(common.allocator);
         }
         var result = std.ArrayList(u8).empty;
+        errdefer result.deinit(common.allocator);
         var result_writer: std.Io.Writer.Allocating = .fromArrayList(common.allocator, &result);
         const w = &result_writer.writer;
         // Must be called instead of stringifyAlloc which would corrupt the stack (because of the array-lists being on stack)
@@ -1564,6 +1567,7 @@ pub const commands = struct {
     /// `path`: String
     pub fn listBreakpoints(args: ?ArgumentsMap) ![]const String {
         var result = std.ArrayList(String).empty;
+        errdefer result.deinit(common.allocator);
         if (args) |sure_args| {
             if (sure_args.get("path")) |path| {
                 const context = try Frontend.ServiceLocator.parse(path) orelse return error.InvalidPath;
@@ -1631,6 +1635,7 @@ pub const commands = struct {
         }
         var iter = args.?.keyIterator();
         var results = std.ArrayList(String).empty;
+        errdefer results.deinit(common.allocator);
         // For each setting name in the request
         while (iter.next()) |key| {
             const value = args.?.get(key.*);

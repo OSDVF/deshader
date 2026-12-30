@@ -72,8 +72,10 @@ pub const Parsed = struct {
         const arena_allocator = arena.allocator();
 
         var diagnostics: std.ArrayList(analyzer.parse.Diagnostic) = .empty;
+        errdefer diagnostics.deinit(arena_allocator);
 
         var ignored: std.ArrayList(analyzer.parse.Token) = .empty;
+        errdefer ignored.deinit(arena_allocator);
 
         var calls = std.StringHashMapUnmanaged(std.array_hash_map.Auto(NodeId, void)).empty;
         errdefer {
@@ -769,6 +771,7 @@ const StoragePreference = enum { buffer, interface, prefer_buffer, prefer_interf
 /// with a different `id` if there is need to have it per-stage)
 ///
 /// `format`, `fit_into_component` and `component` are used only for interface storages.
+// zlinter-disable-next-line max_positional_args
 pub fn addStorage(
     self: *@This(),
     id: u64,
@@ -818,6 +821,7 @@ pub fn VarResult(T: type) type {
     };
 }
 
+// zlinter-disable-next-line max_positional_args
 fn varImpl(
     self: *@This(),
     id: u64,
@@ -2152,7 +2156,7 @@ pub const OutputStorage = struct {
             // zlinter-enable field_ordering
 
             /// Converts this GLSL format base type to Zig data type
-            pub fn toBaseType(comptime self: @This()) type {
+            pub fn BaseType(comptime self: @This()) type {
                 return switch (self) {
                     .@"1U8", .@"2U8", .@"3U8", .@"4U8" => u8,
                     .@"1I8", .@"2I8", .@"3I8", .@"4I8" => i8,
@@ -2168,10 +2172,10 @@ pub const OutputStorage = struct {
             /// Converts this GLSL format to Zig data type (vectors are interpreted as arrays)
             pub fn toType(comptime self: @This()) type {
                 return switch (self) {
-                    .@"1U8", .@"1I8", .@"1F8", .@"1U16", .@"1I16", .@"1F16", .@"1U32", .@"1I32", .@"1F32" => self.toBaseType(),
-                    .@"2U8", .@"2I8", .@"2F8", .@"2U16", .@"2I16", .@"2F16", .@"2U32", .@"2I32", .@"2F32" => [2]self.toBaseType(),
-                    .@"3U8", .@"3I8", .@"3F8", .@"3U16", .@"3I16", .@"3F16", .@"3U32", .@"3I32", .@"3F32" => [3]self.toBaseType(),
-                    .@"4U8", .@"4I8", .@"4F8", .@"4U16", .@"4I16", .@"4F16", .@"4U32", .@"4I32", .@"4F32" => [4]self.toBaseType(),
+                    .@"1U8", .@"1I8", .@"1F8", .@"1U16", .@"1I16", .@"1F16", .@"1U32", .@"1I32", .@"1F32" => self.BaseType(),
+                    .@"2U8", .@"2I8", .@"2F8", .@"2U16", .@"2I16", .@"2F16", .@"2U32", .@"2I32", .@"2F32" => [2]self.BaseType(),
+                    .@"3U8", .@"3I8", .@"3F8", .@"3U16", .@"3I16", .@"3F16", .@"3U32", .@"3I32", .@"3F32" => [3]self.BaseType(),
+                    .@"4U8", .@"4I8", .@"4F8", .@"4U16", .@"4I16", .@"4F16", .@"4U32", .@"4I32", .@"4F32" => [4]self.BaseType(),
                 };
             }
 

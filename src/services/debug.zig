@@ -16,6 +16,7 @@
 //! `VariablesArguments` is enriched with `shader` and field.
 
 // zlinter-disable field_naming - fields are named after the DAP spec, which uses camelCase
+// zlinter-disable require_doc_comment
 const std = @import("std");
 
 const String = []const u8;

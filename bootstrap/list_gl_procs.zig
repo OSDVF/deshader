@@ -49,7 +49,9 @@ pub fn main(init: std.process.Init) !void {
 
     var target: std.Target.Os.Tag = .linux;
     var lib_names: std.ArrayList(String) = .empty;
+    errdefer lib_names.deinit(arena);
     var symbol_prefixes: std.ArrayList(String) = .empty;
+    errdefer symbol_prefixes.deinit(arena);
     var symbols_path: ?String = null;
 
     var args = init.minimal.args.iterate();

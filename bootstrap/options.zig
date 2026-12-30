@@ -7,8 +7,23 @@
 // MIT + No Capture License (MITNC-1.1). See LICENSE.md for details.
 
 const std = @import("std");
-pub const Level = enum { debug, default, err, info, warn }; //cannot use std.log.Level because it gets corrupted in options generated file
-pub const OutputType = enum { bc, c_lang, default, ir, none };
+/// Log level. cannot use std.log.Level because it gets corrupted in options generated file
+pub const Level = enum { debug, default, err, info, warn };
+/// Compiler frontend output.
+pub const OutputType = enum {
+    // zlinter-disable field_naming
+    /// LLVM bytecode
+    bc,
+    /// C
+    c_lang,
+    /// executable
+    default,
+    /// LLVM intermediate representation language
+    ir,
+    /// Compilability check only
+    none,
+    // zlinter-enable field_naming
+};
 
 custom_library: ?[]const []const u8,
 dependencies: bool,

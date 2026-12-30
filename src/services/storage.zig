@@ -1298,6 +1298,7 @@ pub fn Tag(Taggable: type) type {
                 self.target.*.stat.accessed = milliTimestamp();
             }
             var path_stack = std.ArrayList(u8).empty;
+            errdefer path_stack.deinit(allocator);
             var dir_stack = std.ArrayList(String).empty;
             defer dir_stack.deinit(allocator);
             var root: ?*Dir(Taggable) = self.parent;
