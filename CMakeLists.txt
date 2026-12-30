@@ -4,12 +4,6 @@ project(deshader)
 #
 # Call Zig build system to compile Deshader
 #
-find_library(WOLFSSL wolfssl)
-
-if(WOLFSSL AND NOT NO_SYSTEM_WOLFSSL)
-    set(DESHADER_BUILD_FLAGS ${DESHADER_BUILD_FLAGS} -DwolfSSL)
-    message(STATUS "Using system wolfssl")
-endif()
 
 if(CMAKE_BUILD_TYPE AND NOT DESHADER_BUILD_FLAGS MATCHES ".*\--release.*")
     if(CMAKE_BUILD_TYPE STREQUAL Release OR CMAKE_BUILD_TYPE STREQUAL RelWithDebInfo)
@@ -37,7 +31,7 @@ file(
 
 separate_arguments(SEPARATED_DESHADER_FLAGS UNIX_COMMAND "${DESHADER_BUILD_FLAGS}")
 
-set(DESHADER_OUTPUTS 
+set(DESHADER_OUTPUTS
     lib/deshader.c
     lib/${CMAKE_SHARED_LIBRARY_PREFIX}deshader${CMAKE_SHARED_LIBRARY_SUFFIX}
     lib/${CMAKE_IMPORT_LIBRARY_PREFIX}deshader${CMAKE_IMPORT_LIBRARY_SUFFIX}
@@ -134,9 +128,6 @@ function(deshader_indirect_common_config)
     target_link_libraries(deshader_indirect PUBLIC PkgConfig::WEBKIT2GTK)
     target_link_libraries(deshader_indirect PUBLIC PkgConfig::GTK+3)
 
-    if(WOLFSSL AND NOT NO_SYSTEM_WOLFSSL)
-        target_link_libraries(deshader_indirect PUBLIC wolfssl)
-    endif()
     set_target_properties(deshader_indirect PROPERTIES OUTPUT_NAME deshader)
 endfunction(deshader_indirect_common_config)
 

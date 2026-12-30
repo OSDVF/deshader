@@ -185,7 +185,7 @@ DESHADER_LIB=your/lib/dir/libdeshader.so /your/app/dir/app # Loads Deshader into
 
 ```batch
 copy path\to\deshader.dll your\app\dir\opengl32.dll
-copy path\to\libwolfssl.dll path\to\glslang.dll path\to\WebView2Loader.dll your\app\dir
+copy path\to\glslang.dll path\to\WebView2Loader.dll your\app\dir
 your\app\dir\app.exe
 ```
 
@@ -197,10 +197,6 @@ DYLD_INSERT_LIBRARIES=./zig-out/lib/libdeshader.dylib your_application
 
 ## Frequently Seen Build Errors
 
-- Cannot compile
-  - Something with `struct_XSTAT` inside WolfSSL
-    - fix by `powershell .\fix_c_import.sh` or `./fix_c_import.ps1` and build again
-      **CAUTION**: The script searches the whole `zls` global cache in `~/.cache/zls` and deletes lines with `struct_XSTAT` so be careful.
 - Segmentation fault at when starting application from Launcher GUI
   - Check if Launcher is build with the same tracing and release options as Deshader
 - Editor window is blank
@@ -224,12 +220,11 @@ Deshader components are built with different build systems. They are being calle
 
 ### VCPKG Dependencies
 
-- <details>
-    <summary>Installing VCPKG managed libraries (when target is Windows, or they are not present or system) and correct ther names</summary>
-    GLEW, GLSLang, GLFW, WolfSSL, nativefiledialog
-  </details>
-  - `vcpkg install --triplet=x(86/64)-[os](-zig) --x-install-root=.build/vcpkg_installed`
-  - Rename `.dll.a` -> `.lib` in `.build/vcpkg_installed/*/lib`
+Installing VCPKG managed libraries (when target is Windows, or they are not present or system) and making their names correct:
+
+- GLEW, GLFW
+- `vcpkg install --triplet=x(86/64)-[os](-zig) --x-install-root=.build/vcpkg_installed`
+- Rename `.dll.a` -> `.lib` in `.build/vcpkg_installed/*/lib`
 
 ### Zig dependencies
 
@@ -253,7 +248,6 @@ Output files will be placed at `./zig-out/`:
 - `lib/` (also `bin/` for Windows)
   - (lib)deshader.[a|so|dll|lib|dylib]
   - (dependencies for Windows version)
-    - `libwolfssl.dll`
     - `glslang.dll`
     - `WebView2Loader.dll`
 
