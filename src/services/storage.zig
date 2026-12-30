@@ -249,8 +249,9 @@ pub fn Storage(comptime config: struct { stored: type, nested: type, container: 
                 }
                 self.all.deinit(self.allocator);
             }
-            if (Stored != void)
+            if (Stored != void) {
                 self.pool.deinit(self.allocator);
+            }
         }
 
         /// Lists existing tags and directories
@@ -1183,8 +1184,9 @@ pub fn Dir(Taggable: type) type {
             subpath: String,
             recursive: bool,
         ) !void {
-            if (Taggable != void)
+            if (Taggable != void) {
                 self.stat.accessed = milliTimestamp();
+            }
 
             const io = common.io;
             var already = std.StringHashMapUnmanaged(void).empty;
@@ -1207,8 +1209,9 @@ pub fn Dir(Taggable: type) type {
                         const item_path: ?ZString = blk: {
                             switch (dir_entry.kind) {
                                 .directory => {
-                                    if (recursive)
+                                    if (recursive) {
                                         try stack.append(allocator, try current.openDir(io, dir_entry.name, .{}));
+                                    }
                                     break :blk try std.mem.concatWithSentinel(allocator, u8, &.{ current_path.items, "/", dir_entry.name, "/" }, 0);
                                 },
                                 .file, .sym_link, .named_pipe, .character_device, .block_device, .unknown => {
@@ -1291,8 +1294,9 @@ pub fn Tag(Taggable: type) type {
         }
 
         pub fn fullPathAlloc(self: *@This(), allocator: std.mem.Allocator, comptime sentinel: bool) !if (sentinel) [:0]const u8 else String {
-            if (Taggable != void)
+            if (Taggable != void) {
                 self.target.*.stat.accessed = milliTimestamp();
+            }
             var path_stack = std.ArrayList(u8).empty;
             var dir_stack = std.ArrayList(String).empty;
             defer dir_stack.deinit(allocator);
@@ -1313,8 +1317,9 @@ pub fn Tag(Taggable: type) type {
         }
 
         pub fn format(self: @This(), comptime _: []const u8, _: std.fmt.FormatOptions, writer: anytype) !void {
-            if (Taggable != void)
-                self.target.*.stat.accessed = milliTimestamp();
+            if (Taggable != void) {
+                self.stat.accessed = milliTimestamp();
+            }
 
             try writer.print("{}/", .{self.parent});
             try writer.writeAll(self.name);

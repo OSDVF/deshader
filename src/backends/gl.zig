@@ -204,13 +204,15 @@ const ContextState = struct {
     /// Then if `suspend_drawing` is true, the current thread will be suspended until `Commands.unPause()` is called.
     fn processEvents(self: *@This()) void {
         while (if (self.events.queue.items.len > 1 or !self.suspend_drawing) self.events.processOne() else null) |event| {
-            Commands.instance.?.sendEvent(event) catch |err|
+            Commands.instance.?.sendEvent(event) catch |err| {
                 log.err("Error sending event {}: {}", .{ event, err });
+            };
         }
 
         if (self.suspend_drawing) if (self.events.processOne()) |event| {
-            Commands.instance.?.eventBreak(event, waiterServe) catch |err|
+            Commands.instance.?.eventBreak(event, waiterServe) catch |err| {
                 log.err("Error breaking on event {}: {}", .{ event, err });
+            };
         };
     }
 };
@@ -3579,8 +3581,9 @@ pub export fn glGetObjectLabel(_identifier: gl.@"enum", _name: gl.uint, _size: g
     if (_identifier == 0 and _name == 0 and _size == 0) {
         if (@intFromPtr(virtual) != 0) {
             if (@intFromPtr(virtual) != 0) {
-                current.mapPhysicalToVirtual(std.mem.span(virtual), .{ .sources = .{ .name = .{ .tagged = std.mem.span(physical) } } }) catch |err|
+                current.mapPhysicalToVirtual(std.mem.span(virtual), .{ .sources = .{ .name = .{ .tagged = std.mem.span(physical) } } }) catch |err| {
                     errors.workspacePath(virtual, err);
+                };
             } else {
                 current.clearWorkspacePaths();
             }
@@ -3624,13 +3627,14 @@ pub export fn glNamedStringARB(_type: gl.@"enum", _namelen: gl.int, _name: ?CStr
         return;
     }
 
-    if (_string) |s| if (_name) |n|
+    if (_string) |s| if (_name) |n| {
         wrapErrorHandling(actions.createNamedString, .{actions.CreateNamedStringOptions{
             .namelen = _namelen,
             .name = n,
             .stringlen = _stringlen,
             .string = s,
         }});
+    };
 
     callIfLoaded("NamedStringARB", .{ _type, _namelen, _name, _stringlen, _string });
 }
@@ -3665,8 +3669,9 @@ pub export fn glDebugMessageInsert(
                     var it = std.mem.splitSequence(u8, buf.?[0..real_length], "<-");
                     if (it.next()) |real_path| {
                         if (it.next()) |virtual_path| {
-                            current.mapPhysicalToVirtual(real_path, .{ .sources = .{ .name = .{ .tagged = virtual_path } } }) catch |err|
+                            current.mapPhysicalToVirtual(real_path, .{ .sources = .{ .name = .{ .tagged = virtual_path } } }) catch |err| {
                                 errors.workspacePath(buf.?[0..real_length], err);
+                            };
                         } else errors.workspacePath(buf.?[0..real_length], error.@"No virtual path specified");
                     } else errors.workspacePath(buf.?[0..real_length], error.@"No real path specified");
                 }
@@ -4024,10 +4029,11 @@ fn setContext(gl_backend_union: loaders.GlBackend, context: ?*const anyopaque) v
         inline else => |params, backend| {
             const gl_backend = @field(loaders.APIs.gl, @tagName(backend));
             if (gl_backend.get_current != null) {
-                if (context) |c|
-                    _ = callConcatArgs(gl_backend.make_current[0], params, .{c})
-                else
+                if (context) |c| {
+                    _ = callConcatArgs(gl_backend.make_current[0], params, .{c});
+                } else {
                     _ = callRestNull(gl_backend.make_current[0], firstOrEmpty(params));
+                }
 
                 wrapErrorHandling(makeCurrent, .{ gl_backend, params, context });
             }
@@ -4094,10 +4100,11 @@ pub fn makeCurrent(comptime api: anytype, params: anytype, c: ?*const anyopaque)
             }.loader else api.loader.?)) {
                 log.err("Failed to load some GL functions.", .{});
                 // Only do this if logging is enabled, because it adds a few megabytes to the binary size
-                if (build_options.logInterception)
-                    @call(.never_inline, dumpProcTableErrors, .{c_state})
-                else
+                if (build_options.logInterception) {
+                    @call(.never_inline, dumpProcTableErrors, .{c_state});
+                } else {
                     log.debug("Build with -DlogInterception to show which ones.", .{});
+                }
             }
 
             gl.makeProcTableCurrent(&c_state.proc_table);

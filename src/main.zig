@@ -66,13 +66,14 @@ pub export fn deshaderAddSourceBreakpoint(
         .condition = condition,
         .hit_condition = hit_condition,
         .log_message = log_message,
-    } })) |result|
-        return result
-    else
+    } })) |result| {
+        return result;
+    } else {
         return .{
             .verified = false,
             .reason = "failed",
         };
+    }
 }
 
 const AddSourceBreakpointOptions = struct {
@@ -125,16 +126,18 @@ fn addSourceBreakpoint(
 pub export fn deshaderClearSourceBreakpoints(service: *Service, ref: u64, part: usize) callconv(.c) void {
     Frontend.fromOpaque(service).clearBreakpoints(Frontend.ResourceLocator.fromSourceRef(@fromBackingInt(@intCast(ref)), part)) catch |err| {
         log.err(err_format, .{ @src().fn_name, err });
-        if (@errorReturnTrace()) |trace|
+        if (@errorReturnTrace()) |trace| {
             std.debug.dumpErrorReturnTrace(trace);
+        }
     };
 }
 
 pub export fn deshaderClearStageBreakpoints(service: *Service, ref: u64) callconv(.c) void {
     Frontend.fromOpaque(service).clearStageBreakpoints(Frontend.ResourceLocator.fromSourceRef(@fromBackingInt(@intCast(ref)), 0)) catch |err| {
         log.err(err_format, .{ @src().fn_name, err });
-        if (@errorReturnTrace()) |trace|
+        if (@errorReturnTrace()) |trace| {
             std.debug.dumpErrorReturnTrace(trace);
+        }
     };
 }
 
@@ -227,8 +230,9 @@ pub export fn deshaderListSourcesUntagged(
 pub export fn deshaderRemoveBreakpoint(service: *Service, ref: u64, part: usize, id: usize) callconv(.c) void {
     Frontend.fromOpaque(service).removeBreakpoint(Frontend.ResourceLocator.fromSourceRef(@fromBackingInt(@intCast(ref)), part), id) catch |err| {
         log.err(err_format, .{ @src().fn_name, err });
-        if (@errorReturnTrace()) |trace|
+        if (@errorReturnTrace()) |trace| {
             std.debug.dumpErrorReturnTrace(trace);
+        }
     };
 }
 
@@ -236,8 +240,9 @@ pub export fn deshaderRemoveBreakpoint(service: *Service, ref: u64, part: usize,
 pub export fn deshaderUntag(path: [*:0]const u8, dir: bool) callconv(.c) usize {
     backends.gl.current.Shaders.untag(std.mem.span(path), dir) catch |err| {
         log.err(err_format, .{ @src().fn_name, err });
-        if (@errorReturnTrace()) |trace|
+        if (@errorReturnTrace()) |trace| {
             std.debug.dumpErrorReturnTrace(trace);
+        }
         return @intFromError(err);
     };
     return 0;
@@ -246,8 +251,9 @@ pub export fn deshaderUntag(path: [*:0]const u8, dir: bool) callconv(.c) usize {
 pub export fn deshaderRemoveStage(ref: u64) callconv(.c) usize {
     backends.gl.current.Shaders.remove(@fromBackingInt(@intCast(ref))) catch |err| {
         log.err(err_format, .{ @src().fn_name, err });
-        if (@errorReturnTrace()) |trace|
+        if (@errorReturnTrace()) |trace| {
             std.debug.dumpErrorReturnTrace(trace);
+        }
         return @intFromError(err);
     };
     return 0;
@@ -266,8 +272,9 @@ pub export fn deshaderReturnServiceGL() callconv(.c) void {
 pub export fn deshaderTag(ref: u64, part_index: usize, path: [*:0]const u8, if_exists: ExistsBehavior) callconv(.c) usize {
     _ = backends.gl.current.Shaders.assignTag(@fromBackingInt(@intCast(ref)), part_index, std.mem.span(path), if_exists) catch |err| {
         log.err(err_format, .{ @src().fn_name, err });
-        if (@errorReturnTrace()) |trace|
+        if (@errorReturnTrace()) |trace| {
             std.debug.dumpErrorReturnTrace(trace);
+        }
         return @intFromError(err);
     };
     return 0;
@@ -280,8 +287,9 @@ pub export fn deshaderPhysicalWorkspace(virt: [*:0]const u8, physical: [*:0]cons
             break :_try err) catch |err| break :_try err;
     } catch |err| {
         log.err(err_format, .{ @src().fn_name, err });
-        if (@errorReturnTrace()) |trace|
+        if (@errorReturnTrace()) |trace| {
             std.debug.dumpErrorReturnTrace(trace);
+        }
         return @intFromError(err);
     };
     return 0;
@@ -290,14 +298,16 @@ pub export fn deshaderPhysicalWorkspace(virt: [*:0]const u8, physical: [*:0]cons
 pub export fn deshaderTaggedProgram(payload: ProgramPayload, behavior: ExistsBehavior) callconv(.c) usize {
     backends.gl.current.programCreateUntagged(payload) catch |err| {
         log.err(err_format, .{ @src().fn_name, err });
-        if (@errorReturnTrace()) |trace|
+        if (@errorReturnTrace()) |trace| {
             std.debug.dumpErrorReturnTrace(trace);
+        }
         return @intFromError(err);
     };
     _ = backends.gl.current.Programs.assignTag(@fromBackingInt(@intCast(payload.ref)), 0, std.mem.span(payload.path.?), behavior) catch |err| {
         log.err(err_format, .{ @src().fn_name, err });
-        if (@errorReturnTrace()) |trace|
+        if (@errorReturnTrace()) |trace| {
             std.debug.dumpErrorReturnTrace(trace);
+        }
         return @intFromError(err);
     };
     return 0;
@@ -308,16 +318,18 @@ pub export fn deshaderTaggedSources(payload: StagePayload, if_exists: ExistsBeha
     std.debug.assert(payload.paths != null);
     backends.gl.current.stageCreateUntagged(payload) catch |err| {
         log.err(err_format, .{ @src().fn_name, err });
-        if (@errorReturnTrace()) |trace|
+        if (@errorReturnTrace()) |trace| {
             std.debug.dumpErrorReturnTrace(trace);
+        }
         return @intFromError(err);
     };
     for (0..payload.count) |i| {
         if (payload.paths.?[i]) |path| {
             _ = backends.gl.current.Programs.assignTag(@fromBackingInt(@intCast(payload.ref)), i, std.mem.span(path), if_exists) catch |err| {
                 log.err(err_format, .{ @src().fn_name, err });
-                if (@errorReturnTrace()) |trace|
+                if (@errorReturnTrace()) |trace| {
                     std.debug.dumpErrorReturnTrace(trace);
+                }
                 return @intFromError(err);
             };
         }
@@ -428,17 +440,19 @@ fn runOnLoad() !void {
     try configs.append(common.allocator, default);
     if (common.env.get(common.env_prefix ++ "COMMANDS_WS")) |w| {
         const c = try parseConfigAlloc(w, common.default_ws_url, common.default_ws_port_n);
-        if (configNotEqual(c, configs.getLastOrNull()))
-            try configs.append(common.allocator, c)
-        else
+        if (configNotEqual(c, configs.getLastOrNull())) {
+            try configs.append(common.allocator, c);
+        } else {
             common.allocator.free(c.host);
+        }
     }
     if (common.env.get(common.env_prefix ++ "COMMANDS_HTTP")) |h| {
         const c = try parseConfigAlloc(h, common.default_http_url, common.default_http_port_n);
-        if (configNotEqual(c, default))
-            try configs.append(common.allocator, c)
-        else
+        if (configNotEqual(c, default)) {
+            try configs.append(common.allocator, c);
+        } else {
             common.allocator.free(c.host);
+        }
     }
 
     Commands.instance = try Commands.MutliListener.start(common.allocator, configs.items);

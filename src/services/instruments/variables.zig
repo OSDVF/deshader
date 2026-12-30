@@ -108,10 +108,11 @@ const BufferIndexer = struct {
         writer: anytype,
     ) !void {
         if (self.processor.outChannel(id).?.location == .buffer) switch (self.processor.config.stage_type) {
-            .gl_vertex => if (self.processor.vulkan)
-                try writer.print("[gl_VertexIndex*{d}]", .{self.index})
-            else
-                try writer.print("[gl_VertexID*{d}]", .{self.index}),
+            .gl_vertex => if (self.processor.vulkan) {
+                try writer.print("[gl_VertexIndex*{d}]", .{self.index});
+            } else {
+                try writer.print("[gl_VertexID*{d}]", .{self.index});
+            },
             .gl_tess_control => try writer.print("[gl_InvocationID*{d}]", .{self.index}),
             .gl_fragment, .gl_tess_evaluation, .gl_mesh, .gl_task, .gl_compute, .gl_geometry => //
             try writer.print("[" ++ Processor.templates.linear_thread_id ++ "*{d}]", .{self.index}),

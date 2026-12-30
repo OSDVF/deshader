@@ -997,9 +997,9 @@ pub fn build(b: *std.Build) !void {
             }
 
             inline for (.{ example_quad, example_sdf, example_quad_cpp, example_debug_commands }) |example| {
-                if (build_options.system_glfw)
-                    example.root_module.linkSystemLibrary("glfw3", .{})
-                else {
+                if (build_options.system_glfw) {
+                    example.root_module.linkSystemLibrary("glfw3", .{});
+                } else {
                     example.step.dependOn(dependencies_step.step);
                     try linkVcpkgLibrary(example, build_options.lib_debug, .{ .name = "glfw3", .triplet = build_options.triplet });
                     _ = try installVcpkgLibrary(b, .bin, target_target, build_options.lib_debug, .{
@@ -1344,8 +1344,9 @@ fn linkGlew(
     } else if (prefer_system) {
         c.root_module.linkSystemLibrary("glew", .{ .preferred_link_mode = .dynamic });
     } else {
-        if (!try linkVcpkgLibraryStatus(c, debug_lib, .{ .name = if (debug_lib) "glewd" else "glew", .triplet = triplet }))
+        if (!try linkVcpkgLibraryStatus(c, debug_lib, .{ .name = if (debug_lib) "glewd" else "glew", .triplet = triplet })) {
             try linkVcpkgLibrary(c, debug_lib, .{ .name = if (debug_lib) "GLEWd" else "GLEW", .triplet = triplet }); // is sometimes capitalized
+        }
         c.root_module.linkSystemLibrary("GL", .{});
     }
 }

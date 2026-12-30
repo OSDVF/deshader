@@ -101,15 +101,17 @@ pub fn stackTrace(allocator: std.mem.Allocator, args: debug.StackTraceArguments)
             break :blk &.{debug.StackFrame.Id.from(step.id, step.counter)};
         };
 
-        if (start_frame == 0)
+        if (start_frame == 0) {
             // add the current step (the inner-most frame)
             try stepToFrame(allocator, service, offset, step.toFrameId(), &result);
+        }
 
         const trace_start_frame = @max(start_frame, 1) - 1; // trace is offset by 1
         if (trace.len > trace_start_frame) {
             for (trace[trace_start_frame..@min(trace_start_frame + levels, trace.len)]) |frame| {
-                if (frame.first() >= offset.offset)
+                if (frame.first() >= offset.offset) {
                     try stepToFrame(allocator, service, offset, frame, &result);
+                }
             }
         }
 
@@ -207,10 +209,12 @@ pub fn instrument(
                                     step_node,
                                     std.EnumSet(analyzer.parse.Tag).initOne(.statement),
                                 ) orelse return Processor.Error.InvalidTree)) <= 1)
+                        {
                             break (Step.extractStep(processor, analyzer.syntax.Call.tryExtract(tree, step_node).?) catch {
                                 log.debug("Failed to extract step from node {d}", .{step_node});
                                 continue;
                             }).id;
+                        }
                     } else return Error.NoStepNearCall;
 
                     const rand = processor.rand.next();

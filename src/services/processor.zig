@@ -221,8 +221,9 @@ pub const StageChannels = struct {
         self.responses.deinit(allocator);
         self.controls.deinit(allocator);
         for (self.diagnostics.items) |d| {
-            if (d.free)
+            if (d.free) {
                 allocator.free(d.d.message);
+            }
         }
         self.diagnostics.deinit(allocator);
     }
@@ -1254,8 +1255,9 @@ fn processNode(
     do_instruments: bool,
 ) common.types.FnErrorSet(@TypeOf(resolveNode))!?CompoundResult {
     const result = try self.resolveNode(node, context, do_instruments);
-    if (do_instruments)
+    if (do_instruments) {
         try self.processInstruments(node, result, context);
+    }
     return result;
 }
 
@@ -1276,8 +1278,9 @@ fn processVariable(
     }
 
     try context.scope.fillVariable(self.config.allocator, var_node_text, symbol.*);
-    if (do_instruments)
+    if (do_instruments) {
         try self.processInstruments(var_node, symbol.*, context);
+    }
 }
 
 /// Resolves the type of the given node and optionally runs instrumentation *only on *children** nodes.
@@ -1477,7 +1480,9 @@ fn resolveNode(self: *@This(), node: NodeId, context: *TraverseContext, do_instr
             } else
             // the call does not have a simple identifier, so it is probably an array.length() call
             // so fall back to uint
-            return sema.Symbol.Content{ .type = .{ .basic = sema.types.uint } };
+            {
+                return sema.Symbol.Content{ .type = .{ .basic = sema.types.uint } };
+            }
         },
         .if_branch, .else_branch => {
             // if(a(ahoj) == 1) {
@@ -1532,8 +1537,9 @@ fn resolveNode(self: *@This(), node: NodeId, context: *TraverseContext, do_instr
                 }
 
                 // Comma
-                if (self.extractNode(parameter, .comma)) |c|
+                if (self.extractNode(parameter, .comma)) |c| {
                     _ = try self.processNode(c, context, do_instruments);
+                }
 
                 return t;
             } else return Error.InvalidTree;
@@ -1634,8 +1640,9 @@ fn resolveNode(self: *@This(), node: NodeId, context: *TraverseContext, do_instr
             defer context.statement = previous;
 
             // Qualifier
-            if (self.extractNode(declaration, .qualifiers)) |qualifiers|
+            if (self.extractNode(declaration, .qualifiers)) |qualifiers| {
                 _ = try self.processNode(qualifiers, context, do_instruments);
+            }
             // Type specifier
             var t = try self.processNode(
                 try self.extractNodeForce(declaration, .specifier),
@@ -1650,8 +1657,9 @@ fn resolveNode(self: *@This(), node: NodeId, context: *TraverseContext, do_instr
             if (self.extract(declaration, .variables)) |variables| {
                 var it: analyzer.syntax.Variables.Iterator = variables.iterator();
                 while (it.next(tree)) |variable| try self.processVariable(variable, &t, context, do_instruments);
-                if (do_instruments)
+                if (do_instruments) {
                     try self.processInstruments(variables.getNode(), t, context);
+                }
             }
 
             // Semicolon

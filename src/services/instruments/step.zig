@@ -317,9 +317,9 @@ pub fn guard(
     pos: usize,
     context: *Processor.TraverseContext,
 ) !void {
-    if (is_void)
-        try processor.insertTail(guard_identifier ++ "()", pos, 0)
-    else {
+    if (is_void) {
+        try processor.insertTail(guard_identifier ++ "()", pos, 0);
+    } else {
         const constructor = if (context.scope.visibleType(func.return_type)) |user_type|
             try generateConstructor(processor, user_type, context)
         else
@@ -339,8 +339,9 @@ fn generateConstructor(processor: *Processor, user_type: sema.Scope.Fields, cont
     for (fields, 0..) |field, i| {
         // generate constructor for the struct
         try writeConstructor(writer, field, context);
-        if (i < fields.len - 1)
+        if (i < fields.len - 1) {
             try writer.writeByte(',');
+        }
     }
     constructor = constructor_writer.toArrayList();
     return constructor.toOwnedSlice(processor.arena.allocator());
@@ -355,8 +356,9 @@ fn writeConstructor(writer: anytype, t: sema.Symbol.Type, context: *Processor.Tr
                 const fields = user_type.values();
                 for (fields, 0..) |field, i| {
                     try writeConstructor(writer, field, context);
-                    if (i < fields.len - 1)
+                    if (i < fields.len - 1) {
                         try writer.writeByte(',');
+                    }
                 }
             } else {
                 try writer.writeByte('0');
@@ -376,8 +378,9 @@ fn writeConstructor(writer: anytype, t: sema.Symbol.Type, context: *Processor.Tr
                 } } else .{
                     .basic = array.base,
                 }, context);
-                if (i < array.dim[0] - 1)
+                if (i < array.dim[0] - 1) {
                     try writer.writeByte(',');
+                }
             }
             try writer.writeByte(')');
         },
@@ -594,9 +597,11 @@ const StepStorageName = struct {
         switch (step_storage.location) {
             .buffer => try writer.writeAll(hit_storage),
             .interface => |i| if (self.processor.parsed.version >= 130 or !self.processor.config.stage_type.isFragment()) //
-                try writer.writeAll(hit_storage) // will be the step counter
-            else
-                try writer.print("gl_FragData[{d}]", .{i.location}),
+            {
+                try writer.writeAll(hit_storage); // will be the step counter
+            } else {
+                try writer.print("gl_FragData[{d}]", .{i.location});
+            },
         }
     }
 };
@@ -810,8 +815,9 @@ pub fn instrument(
             }
 
             // generate: break the execution after returning from a function if something was hit
-            if (processor.config.stage_type.isFragment())
+            if (processor.config.stage_type.isFragment()) {
                 _ = try addGuardsRecursive(processor, context_func, context);
+            }
             // fragment shaders can use `discard`
             context.instrumented = true;
         }

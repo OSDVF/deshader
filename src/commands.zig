@@ -294,8 +294,9 @@ pub fn start(allocator: std.mem.Allocator, config: []const Config) !*@This() {
                     var listener = websocket.Server(WSHandler).init(common.io, alloc.allocator(), conf) catch |err|
                         return common.log.err("Error while creating webscoket listener: {any}", .{err});
 
-                    listener.listen(list) catch |err|
+                    listener.listen(list) catch |err| {
                         common.log.err("Error while listening for websocket commands: {any}", .{err});
+                    };
                 }
             }.listen,
             .{ self, ws_config },
@@ -1450,8 +1451,9 @@ pub const commands = struct {
     pub fn save(args: ?ArgumentsMap, content: String) !void {
         return if (setting_vars.save_physically)
             savePhysical(args, content) catch |err| {
-                if (err != error.NotPhysical)
+                if (err != error.NotPhysical) {
                     common.log.err("Encountered {} when saving to physical storage. Trying to save to virtual storage.", .{err});
+                }
 
                 try saveVirtual(args, content);
             }

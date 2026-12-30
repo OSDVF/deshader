@@ -291,9 +291,9 @@ const INTERPOSE = if (builtin.os.tag != .windows) extern struct {
     fn dlopen(name: ?[*:0]u8, mode: c_int) callconv(.c) ?*const anyopaque {
         // Check for initialization
         if (APIs.originalDlopen == null) {
-            if (common.c_api.dlsym) |dlsym_found|
-                APIs.originalDlopen = @ptrCast(@alignCast(dlsym_found(c.RTLD_NEXT, "dlopen")))
-            else {
+            if (common.c_api.dlsym) |dlsym_found| {
+                APIs.originalDlopen = @ptrCast(@alignCast(dlsym_found(c.RTLD_NEXT, "dlopen")));
+            } else {
                 log.err("Didn't link to dlsym", .{});
                 return null;
             }
@@ -302,8 +302,11 @@ const INTERPOSE = if (builtin.os.tag != .windows) extern struct {
             }
 
             if (!common.initialized) {
-                common.init() catch |err|
-                    log.err("Failed to initialize: {any}", .{err});
+                for (0..1) |_| {
+                    common.init() catch |err| {
+                        log.err("Failed to initialize: {any}", .{err});
+                    };
+                }
             }
         }
         checkIgnoredProcess();
@@ -419,8 +422,9 @@ pub fn loadGlLib() !void {
     if (customProcLoaders != null) {
         var it = std.mem.splitScalar(u8, customProcLoaders.?, ':');
         while (it.next()) |name| {
-            names.append(common.allocator, name) catch |err|
+            names.append(common.allocator, name) catch |err| {
                 log.err("Failed to allocate memory for custom GL procedure loader name: {any}", .{err});
+            };
         }
     }
     APIs.gl.custom.possible_loaders = try names.toOwnedSlice(common.allocator);
@@ -535,8 +539,9 @@ pub fn deinit() void {
     defer common.allocator.free(APIs.gl.custom.possible_loaders);
     _ = cwd;
     for (renamed_libs.items) |lib| {
-        std.Io.Dir.cwd().deleteFile(common.io, lib) catch |err|
+        std.Io.Dir.cwd().deleteFile(common.io, lib) catch |err| {
             log.err("Could not delete renamed lib {s}: {}", .{ lib, err });
+        };
     }
     if (!ignored) {
         gl_backend.deinit();

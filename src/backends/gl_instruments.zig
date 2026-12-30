@@ -46,8 +46,9 @@ pub const step = struct {
         for (p.stages.values()) |stage|
             if (stage.selected)
                 if (stage.state) |state| if (instruments.step.controls(&state.channels)) |controls| if (controls.desired_step) |_|
-                    if (instruments.step.responses(&p.state.?.channels)) |responses| if (responses.reached) |_|
+                    if (instruments.step.responses(&p.state.?.channels)) |responses| if (responses.reached) |_| {
                         setUniforms(stage, .{ .desired_step = std.math.maxInt(u32), .desired_bp = std.math.maxInt(u32) });
+                    };
     }
 
     pub fn onResult(
@@ -88,8 +89,9 @@ pub const step = struct {
                         const offset = try responses.localStepOffset(step_global_i);
                         const local = step_global_i - offset.offset;
 
-                        if (offset.part.step_breakpoints.get(local)) |global_bp_id|
+                        if (offset.part.step_breakpoints.get(local)) |global_bp_id| {
                             _ = try bp_hit_ids.getOrPut(service.allocator, global_bp_id);
+                        }
 
                         const selected_thread = try offset.part.stage.pvotThreadLinear();
 
