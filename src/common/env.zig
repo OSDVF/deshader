@@ -19,6 +19,7 @@ var env: std.process.Environ.Map = undefined;
 var allocator: std.mem.Allocator = undefined;
 // zlinter-enable: no_gloal_vars
 
+// zlinter-disable require_doc_comment
 pub fn init(allocat: std.mem.Allocator) !void {
     const environ: std.process.Environ = .{ .block = if (builtin.target.os.tag == .windows)
         .global
@@ -137,3 +138,4 @@ pub fn isYes(s: ?String) bool {
     else
         false;
 }
+// zlinter-enable require_doc_comment

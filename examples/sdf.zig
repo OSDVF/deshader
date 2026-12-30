@@ -18,6 +18,7 @@ var w: gl.int = 640;
 var h: gl.int = 480;
 // zlinter-enable: no_gloal_vars
 
+// zlinter-disable-next-line require_doc_comment
 pub fn onResize(window: glfw.Window, width: u32, height: u32) void {
     _ = window;
     w = @intCast(width);
@@ -31,6 +32,7 @@ var procs: gl.ProcTable = undefined;
 // zlinter-disable-next-line declaration_naming
 var iTime: f32 = 0;
 
+// zlinter-disable-next-line require_doc_comment
 pub fn main(init: std.process.Init) !void {
     const clock = std.Io.Clock.real;
     const start_time = clock.now(init.io);

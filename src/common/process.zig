@@ -11,6 +11,7 @@ pub fn waitNoFail(io: std.Io, self: *std.process.Child) !std.process.Child.Term 
     return self.wait(io);
 }
 
+/// Waits for a process without failing and reports its status.
 pub fn wailNoFailReport(io: std.Io, process: *std.process.Child) ?std.process.Child.Term {
     if (waitNoFail(io, process)) |term| {
         switch (term) {
@@ -36,6 +37,7 @@ pub fn wailNoFailReport(io: std.Io, process: *std.process.Child) ?std.process.Ch
     return null;
 }
 
+/// Returns the current thread ID.
 pub fn getSelfThreadId() if (builtin.target.os.tag == .windows) std.os.windows.HANDLE else std.c.pthread_t {
     if (builtin.target.os.tag == .windows) {
         return std.os.windows.GetCurrentThread();
@@ -44,6 +46,7 @@ pub fn getSelfThreadId() if (builtin.target.os.tag == .windows) std.os.windows.H
     }
 }
 
+/// Returns the name of the current thread.
 pub fn getSelfThreadName(io: std.Io, allocator: std.mem.Allocator) !String {
     var result_buffer: [std.Thread.max_name_len:0]u8 = undefined; // On POSIX, thread names are restricted to 16 bytes
     if (builtin.target.os.tag == .windows) {

@@ -89,10 +89,12 @@ pub const StageType = enum(c_int) {
         };
     }
 
+    /// Returns string representation of the stage type.
     pub fn toString(stage: StageType) [:0]const u8 {
         return stage.toExtension()[1.. :0];
     }
 
+    /// Returns whether the stage type is a fragment shader.
     pub fn isFragment(self: StageType) bool {
         return switch (self) {
             .gl_fragment, .vk_fragment => true,
@@ -100,6 +102,7 @@ pub const StageType = enum(c_int) {
         };
     }
 
+    /// Returns whether the stage type is a vertex shader.
     pub fn isVertex(self: StageType) bool {
         return switch (self) {
             .gl_vertex, .vk_vertex => true,
@@ -156,6 +159,7 @@ pub const StagePayload = extern struct {
     /// The function must return 0 if there is no error.
     save: ?*const fn (ref: PlatformRef, index: usize, content: CString, length: usize, physical: ?CString) callconv(.c) u8 = null,
 
+    /// Returns string representation of the stage payload.
     pub fn toString(self: *const @This()) []const u8 {
         return self.stage.toExtension();
     }

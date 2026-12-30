@@ -16,6 +16,7 @@
 const std = @import("std");
 const String = []const u8;
 
+/// Adds a build step to rename VCPKG artifacts for linking.
 pub fn addRenameVcpkg(b: *std.Build, triplet: String, debug: bool, after: ?*std.Build.Step) *std.Build.Step {
     const exe = b.addExecutable(.{
         .name = "deshader-rename-vcpkg",
@@ -33,6 +34,7 @@ pub fn addRenameVcpkg(b: *std.Build, triplet: String, debug: bool, after: ?*std.
     return &run.step;
 }
 
+// zlinter-disable-next-line require_doc_comment
 pub fn main(init: std.process.Init) !void {
     const io = init.io;
 

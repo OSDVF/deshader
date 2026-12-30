@@ -1,6 +1,7 @@
 const std = @import("std");
 const options = @import("options");
 
+// zlinter-disable-next-line require_doc_comment
 pub fn main(init: std.process.Init) !void {
     var gpa: std.heap.SafeAllocator = .init(std.heap.page_allocator, .{});
     defer _ = gpa.deinit();

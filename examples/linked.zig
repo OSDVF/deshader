@@ -1,6 +1,7 @@
 const std = @import("std");
 const deshader = @import("deshader");
 
+// zlinter-disable-next-line require_doc_comment
 pub fn main(init: std.process.Init) !void {
     std.log.info("Showing Deshader Library version from Zig", .{});
     var stdout_buf: [1024]u8 = undefined;

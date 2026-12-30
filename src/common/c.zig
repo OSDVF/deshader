@@ -6,6 +6,7 @@ const ZString = [:0]const u8;
 
 /// Weakly linked from libc or windows kernel32
 pub const c = struct {
+    // zlinter-disable require_doc_comment
     pub fn dlerror() ?[*:0]const u8 {
         if (@extern(
             *const fn () callconv(.c) ?[*:0]u8,
@@ -18,6 +19,7 @@ pub const c = struct {
         }
         return null;
     }
+    // zlinter-enable require_doc_comment
 
     var err_utf8: [614:0]u8 = undefined;
     /// NOTICE: uses global buffer for reading the error message, so copy the result before calling again
@@ -49,7 +51,8 @@ pub const c = struct {
 
     const DlDynLibError = error{ FileNotFound, NameTooLong };
 
-    // custom DlDynLib that uses weak dlsym and dlopen
+    /// custom DlDynLib that uses weak dlsym and dlopen
+    // zlinter-disable-next-line function_naming - resembles std.DynLib name
     pub fn DlDynLib(dlopen_sym: *const fn (path: ?[*:0]const u8, mode: std.c.RTLD) callconv(.c) ?*anyopaque) type {
         return struct {
             pub const Error = DlDynLibError;

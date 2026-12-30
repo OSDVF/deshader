@@ -11,6 +11,7 @@
 
 const std = @import("std");
 
+/// Adds a build step to replace the logo in documentation with the SVG icon.
 pub fn addReplaceIcon(
     b: *std.Build,
     options: struct { docs: std.Build.LazyPath, icon_svg: std.Build.LazyPath },
@@ -29,6 +30,7 @@ pub fn addReplaceIcon(
     return run.addOutputFileArg("index.html");
 }
 
+// zlinter-disable-next-line require_doc_comment
 pub fn main(init: std.process.Init) !void {
     const io = init.io;
     const gpa = init.gpa;

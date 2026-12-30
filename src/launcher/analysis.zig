@@ -20,6 +20,7 @@ var server_thread: ?std.Thread = null;
 // zlinter-disable-next-line no_unsafe_undefined - defined iff server_thread != null
 pub var state: analyzer.main.State = undefined;
 
+/// Starts the language server on the given port.
 pub fn serverStart(port: u16) !void {
     if (server_thread != null) return error.AlreadyRunning;
     server_thread = try std.Thread.spawn(.{
@@ -28,6 +29,7 @@ pub fn serverStart(port: u16) !void {
     server_thread.?.setName(common.io, "LangSrv") catch {};
 }
 
+/// Stops the language server.
 pub fn serverStop() !void {
     if (server_thread) |*t| {
         state.stop();
@@ -38,10 +40,12 @@ pub fn serverStop() !void {
     }
 }
 
+/// Returns whether the language server is currently running.
 pub fn isRunning() bool {
     return server_thread != null;
 }
 
+/// Language server background thread function.
 pub fn serverThread(port: u16) !void {
     var gpa = common.initGpa();
     defer _ = gpa.deinit();

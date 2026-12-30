@@ -44,6 +44,7 @@ const ExistsBehavior = declarations.shaders.ExistsBehavior;
 const Service = declarations.types.Service;
 
 // zlinter-disable max_positional_args
+// zlinter-disable require_doc_comment
 pub export fn deshaderAcquireServiceGL() callconv(.c) ?*Service {
     return backends.gl.current.toOpaque(); // TODO locking
 }
@@ -358,6 +359,7 @@ pub export fn deshaderVersion(output: ?*[*:0]const u8) callconv(.c) void {
         log.info("Deshader version: {s}", .{build_options.version});
     }
 }
+// zlinter-enable require_doc_comment
 
 //#endregion
 
@@ -366,7 +368,8 @@ pub export fn deshaderVersion(output: ?*[*:0]const u8) callconv(.c) void {
 //
 
 //#region Startup logic
-// zlinter-disable-next-line declaration_naming - DllMain is a Windows API function
+// zlinter-disable-next-line function_naming - DllMain is a Windows API function
+// zlinter-disable-next-line require_doc_comment
 pub fn DllMain(
     instance: std.os.windows.HINSTANCE,
     reason: std.os.windows.DWORD,

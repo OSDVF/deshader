@@ -85,7 +85,7 @@ pub fn getProductJson(allocator: std.mem.Allocator, https: bool, srv_authority: 
     }, .{ .whitespace = .minified, .emit_null_optional_fields = false });
 }
 
-/// Inserts correct authorities into product.json
+/// Inserts correct authorities into product.json.
 fn productJsonHandler(_: *Provider.WrappedHandler, req: *httpz.Request, res: *httpz.Response) !void {
     const commands_url: [*:0]const u8 = @ptrCast(@alignCast(req.route_data));
     // Generate product.json according to current settings
@@ -101,6 +101,7 @@ fn productJsonHandler(_: *Provider.WrappedHandler, req: *httpz.Request, res: *ht
 
 var provide_thread: ?std.Thread = null;
 
+/// Resolves MIME type from path.
 fn resolveMime(path: String) String {
     const last_dot = std.mem.findLast(u8, path, &[_]u8{@as(u8, '.')});
     const file_ext = if (last_dot != null) path[last_dot.? + 1 ..] else "";
@@ -115,6 +116,7 @@ fn resolveMime(path: String) String {
     };
 }
 
+/// Decompresses file content.
 fn decompress(allocator: std.mem.Allocator, comptime file: String, dll_path: String, compressed_or_content: anytype) ![]u8 {
     const max_file_size = 20 * 1024 * 1024;
     const f_address = file[build_options.editor_dir.len..];
@@ -143,6 +145,7 @@ const Provider = positron.Provider(handler);
 
 const ext_js_address = "/deshader-vscode/dist/extension.js";
 // basicaly a HTTP server
+/// Creates the editor provider.
 pub fn createEditorProvider(port: u16, options: struct { commands_uri: ?String, lsp_host: ?String }) !*Provider {
     const commands_uri = options.commands_uri;
     const lsp_host = options.lsp_host;
@@ -240,6 +243,7 @@ pub const EditorProviderError = error{ AlreadyRunning, NotRunning };
 pub var global_provider: ?*Provider = null;
 // zlinter-disable-next-line no_unsafe_undefined - assigned by the serverStart function
 var base_url: ZString = undefined;
+/// Starts the server.
 pub fn serverStart(port: u16, options: struct { commands_url: ?String, lsp_host: ?String }) !void {
     if (global_provider != null) {
         log.err("GUI server already running on port {?d}", .{switch (global_provider.?.server.config.address) {
@@ -255,6 +259,7 @@ pub fn serverStart(port: u16, options: struct { commands_url: ?String, lsp_host:
     }
 }
 
+/// Stops the server.
 pub fn serverStop() EditorProviderError!void {
     if (global_provider) |p| {
         p.destroy();
@@ -267,6 +272,7 @@ pub fn serverStop() EditorProviderError!void {
     }
 }
 
+/// Joins the server thread.
 pub fn serverJoin() EditorProviderError!void {
     if (provide_thread) |p| {
         p.join();
@@ -350,6 +356,7 @@ pub fn editorShow(port: u16, options: struct { commands_host: ?String, lsp_host:
     }
 }
 
+/// Terminates the editor.
 pub fn editorTerminate() !void {
     if (gui_process) |*p| {
         if (builtin.os.tag == .windows) {
@@ -364,6 +371,7 @@ pub fn editorTerminate() !void {
     }
 }
 
+/// Waits for the editor to terminate.
 pub fn editorWait() !void {
     if (gui_process) |*p| {
         if (builtin.os.tag == .windows) {
@@ -384,6 +392,7 @@ pub fn editorWait() !void {
 //
 // The following code should exist only in the GUI subprocess
 //
+/// GUI process entry point.
 pub fn guiProcess(url: String, title: ZString) !void {
     if (builtin.os.tag == .linux) {
         try common.env.appendList(common.env_prefix ++ "IGNORE_PROCESS", "zenity:WebKitWebProcess");

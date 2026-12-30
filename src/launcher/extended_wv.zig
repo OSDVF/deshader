@@ -26,10 +26,12 @@ pub const State = struct {
     /// zlinter-disable-next-line no_unsafe_undefined - will be assigned in `run()`
     target: std.process.Child = undefined,
 
+    /// Returns the web view instance.
     pub fn getWebView(self: *@This()) *positron.View {
         return self.view;
     }
 
+    /// Terminates the running target process.
     pub fn terminateTarget(self: *@This()) void {
         self.terminate_mutex.lockUncancelable(common.io);
         defer self.terminate_mutex.unlock(common.io);
@@ -50,6 +52,7 @@ pub const State = struct {
         }
     }
 
+    /// Handles raw execution requests from the web view.
     pub fn runRaw(self: *@This(), seq: ZString, req: ZString) void {
         self.run_seq = seq;
         const Args = struct { argv: []String, directory: String, env: std.json.ArrayHashMap(String) };
@@ -133,6 +136,7 @@ pub const State = struct {
         defer run_thread.detach();
     }
 
+    /// Binds application functions to the web view.
     pub fn injectFunctions(self: *@This()) void {
         self.view.bind("browseFile", browseFile, self);
         self.view.bind("browseDirectory", browseDirectory, self);
@@ -141,6 +145,7 @@ pub const State = struct {
     }
 };
 
+/// Opens a file dialog and returns the selected path.
 pub fn browseFile(_: *State, current: ZString) ?String {
     // zlinter-disable-next-line no_unsafe_undefined assigned right after by NFD
     var out_path: ?[*:0]c_launcher.nfdchar_t = undefined;
@@ -155,6 +160,7 @@ pub fn browseFile(_: *State, current: ZString) ?String {
     }
 }
 
+/// Opens a directory dialog and returns the selected path.
 pub fn browseDirectory(_: *State, current: ZString) ?String {
     var out_path: ?[*:0]c_launcher.nfdchar_t = null;
     const result: c_launcher.nfdresult_t = c_launcher.NFD_PickFolder(@ptrCast(&out_path), current.ptr);

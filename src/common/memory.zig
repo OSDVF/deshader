@@ -8,6 +8,7 @@
 
 const std = @import("std");
 
+/// Duplicates a slice of slices using the given allocator.
 pub fn dupeSliceOfSlices(alloc: std.mem.Allocator, t: type, input: []const []const t) ![]const []const t {
     var result = try alloc.alloc([]const t, input.len);
     for (0..input.len) |i| {
@@ -16,6 +17,7 @@ pub fn dupeSliceOfSlices(alloc: std.mem.Allocator, t: type, input: []const []con
     return result;
 }
 
+/// Duplicates a hash map using the given allocator.
 pub fn dupeHashMap(H: type, alloc: std.mem.Allocator, input: H) !H {
     var result = H.init(alloc);
     var iter = input.iterator();

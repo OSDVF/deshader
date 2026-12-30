@@ -85,6 +85,7 @@ pub fn linkProgram(program: gl.uint) void {
     }
 }
 
+/// OpenGL debug callback function.
 // zlinter-disable-next-line max_positional_args
 pub fn glDebugMessageCallback(
     source: gl.@"enum",

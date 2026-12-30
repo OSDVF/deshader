@@ -27,6 +27,7 @@ const has_dylib_cache = builtin.target.os.isAtLeast(.macos, .{ .major = 11, .min
 var dependencies_step: Dependencies = undefined;
 var build_options: Options = undefined;
 
+/// Main build entry point for the Deshader project.
 pub fn build(b: *std.Build) !void {
     var target = b.standardTargetOptions(.{});
     const optimize: std.lang.Optimize = switch (b.graph.release_mode) {
@@ -1131,6 +1132,7 @@ fn embedCompressedFile(compile: *std.Build.Step.Compile, depend_on: ?*std.Build.
     compile.step.dependOn(&compressed.run.step);
 }
 
+/// Creates a sub-example build executable artifact.
 pub fn createSubExample(compile: *std.Build.Step.Compile, comptime name: String, path: String, modules: anytype) !*std.Build.Step.Compile {
     var step = &compile.step;
     const b = compile.step.owner;

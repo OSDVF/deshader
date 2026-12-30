@@ -13,6 +13,7 @@ const vertex_data = [_]f32{
     1,  1,
 };
 
+// zlinter-disable require_doc_comment
 pub fn onResize(window: glfw.Window, width: u32, height: u32) void {
     _ = window;
     const w: gl.int = @intCast(width);
@@ -31,6 +32,7 @@ fn createWindow() ?glfw.Window {
     });
 }
 
+// zlinter-enable require_doc_comment
 pub fn main(init: std.process.Init) !void {
     const io = init.io;
     const power_save = if (init.environ_map.get("POWER_SAVE")) |value| std.fmt.parseInt(usize, value, 0) catch 0 else 0;

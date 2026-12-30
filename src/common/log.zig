@@ -14,6 +14,7 @@ pub const deshader_log = std.log.scoped(.Deshader);
 // zlinter-disable-next-line declaration_naming
 pub var log_listener: ?*const fn (level: std.log.Level, scope: []const u8, message: []const u8) void = null;
 
+/// Custom logging function that forwards messages to both the standard logger and the log listener.
 pub fn logFn(comptime level: std.log.Level, comptime scope: @TypeOf(.EnumLiteral), comptime format: []const u8, args: anytype) void {
     if (log_listener != null) {
         if (common.allocator.print(format, args)) |message| {

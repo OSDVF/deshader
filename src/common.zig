@@ -263,6 +263,7 @@ pub fn selfExePath() !String {
 }
 
 // zlinter-disable no_literal_args - the only_system is suspicious and explicit, so I think ok
+// zlinter-disable-next-line function_naming - name derived from WINAPI
 pub fn LoadLibraryEx(path_or_name: String, only_system: bool) !std.os.windows.HMODULE {
     if (!only_system) {
         if (std.Io.Dir.path.dirname(path_or_name)) |dirname| {

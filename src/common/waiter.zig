@@ -82,6 +82,7 @@ pub fn Waiter(Request: type, Response: type) type {
             self.responded.signal(io);
         }
 
+        /// Responds and waits until the response is consumed/eaten.
         pub fn respondWaitEaten(self: *Self, io: std.Io, response: Response) void {
             self.respond(io, response);
 

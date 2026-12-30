@@ -36,6 +36,7 @@ pub fn ArrayBufMap(Payload: type) type {
             self.hash_map.deinit(self.allocator);
         }
 
+        // zlinter-disable require_doc_comment
         pub fn clearAndFree(self: *@This()) void {
             var it = self.hash_map.iterator();
             while (it.next()) |entry| {
@@ -118,6 +119,7 @@ pub fn ArrayBufMap(Payload: type) type {
             self.free(kv.key);
             return true;
         }
+        // zlinter-enable require_doc_comment
 
         /// Returns the number of KV pairs stored in the map.
         pub fn count(self: @This()) usize {

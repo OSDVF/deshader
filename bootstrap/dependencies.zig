@@ -18,6 +18,7 @@ target: std.Target,
 env_map: *std.process.Environ.Map,
 has_vcpkg: bool = false,
 
+/// Initializes a new dependency step.
 pub fn init(b: *std.Build, name: String, target: std.Target, env: std.process.Environ.Map) !@This() {
     const env_copy = try b.allocator.create(std.process.Environ.Map);
     env_copy.* = std.process.Environ.Map.init(b.allocator);
@@ -32,6 +33,7 @@ pub fn init(b: *std.Build, name: String, target: std.Target, env: std.process.En
     };
 }
 
+/// Configures spawn options for running a subprocess within the dependency environment.
 pub fn initSubprocess(self: *@This(), argv: []const String, cwd: ?String) !std.process.SpawnOptions {
     return .{
         .argv = argv,
@@ -63,6 +65,7 @@ fn applyEnv(self: *@This(), run: *std.Build.Step.Run) void {
     }
 }
 
+/// Adds build steps for installing and building the editor and VS Code extension.
 pub fn editor(self: *@This()) !void {
     const b = self.step.owner;
 

@@ -18,6 +18,7 @@ pub fn EventDispatcher(Event: type, comptime Async: bool) type {
 
         const Self = @This();
         pub const GenericListener = Listener(?*anyopaque);
+        // zlinter-disable require_doc_comment
         pub fn Listener(Context: type) type {
             return fn (context: Context, event: Event, allocator: std.mem.Allocator) anyerror!void;
         }
@@ -122,6 +123,7 @@ pub fn EventDispatcher(Event: type, comptime Async: bool) type {
         }
     };
 }
+// zlinter-enable require_doc_comment
 
 fn PointerOrNull(T: type) type {
     return if (T == @TypeOf(null)) ?*const anyopaque else T;

@@ -69,6 +69,7 @@ pub const PlatformParamsGL = struct {
     /// Framebuffer which has all the debugging outputs attached
     fbo: c_uint,
 
+    /// Converts platform parameters to opaque platform pointer.
     pub fn toOpaque(self: *const @This()) *const Platform {
         return @ptrCast(self);
     }
@@ -76,6 +77,7 @@ pub const PlatformParamsGL = struct {
 
 // zlinter-disable-next-line declaration_naming - false positive
 pub const PlatformParamsVK = struct {
+    /// Converts platform parameters to opaque platform pointer.
     pub fn toOpaque(self: *const @This()) *const Platform {
         return @ptrCast(self);
     }

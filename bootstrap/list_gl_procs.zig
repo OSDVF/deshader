@@ -42,6 +42,7 @@ pub fn addListGlProcs(
     return run.captureStdOut(.{ .basename = "procs.zig" });
 }
 
+// zlinter-disable-next-line require_doc_comment
 pub fn main(init: std.process.Init) !void {
     const io = init.io;
     const arena = init.arena.allocator();

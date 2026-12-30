@@ -3,6 +3,7 @@ const builtin = @import("builtin");
 
 const String = []const u8;
 
+/// Converts CPU architecture to VCPKG arch name.
 // zlinter-disable require_exhaustive_enum_switch
 pub fn archToVcpkg(t: std.Target.Cpu.Arch) String {
     return switch (t) {
@@ -15,6 +16,7 @@ pub fn archToVcpkg(t: std.Target.Cpu.Arch) String {
     };
 }
 
+/// Converts CPU architecture to OSX architecture name.
 pub fn archToOSXArch(t: std.Target.Cpu.Arch) String {
     return switch (t) {
         .aarch64, .aarch64_be => "arm64",
@@ -22,10 +24,12 @@ pub fn archToOSXArch(t: std.Target.Cpu.Arch) String {
     };
 }
 
+/// Returns whether the target matches the host system.
 pub fn isNative(t: std.Target) bool {
     return t.os.tag == builtin.target.os.tag and t.cpu.arch == builtin.target.cpu.arch;
 }
 
+/// Returns the VCPKG triplet for the target.
 pub fn targetToVcpkgTriplet(a: std.mem.Allocator, t: std.Target) !String {
     const native = isNative(t);
     return try std.mem.concat(a, u8, &.{
