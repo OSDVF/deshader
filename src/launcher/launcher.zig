@@ -396,8 +396,12 @@ pub fn main(init: std.process.Init) !u8 {
                     std.Io.Clock.Duration.sleep(.{
                         .raw = .fromMilliseconds(200),
                         .clock = .awake,
-                    }, common.io) catch {}; // Wait for the target to exit
-                    std.posix.kill(-target.id.?, std.posix.SIG.KILL) catch {};
+                    }, common.io) catch |err| {
+                        log.err("Failed to sleep while waiting for target: {}", .{err});
+                    }; // Wait for the target to exit
+                    std.posix.kill(-target.id.?, std.posix.SIG.KILL) catch |err| {
+                        log.err("Failed to kill target process group: {}", .{err});
+                    };
                 }
             }
 
@@ -437,9 +441,13 @@ pub fn main(init: std.process.Init) !u8 {
                 },
                 else => {},
             }
-            gui.editorWait() catch {};
+            gui.editorWait() catch |err| {
+                log.err("Failed to wait for editor: {}", .{err});
+            };
         }
-        gui.serverStop() catch {};
+        gui.serverStop() catch |err| {
+            log.err("Failed to stop server: {}", .{err});
+        };
     }
     return 0;
 }
@@ -476,7 +484,7 @@ fn symlinkLibToLib(cwd: std.Io.Dir, yes: bool, options: struct { target_path: St
                 }) {}
             }
         } else |err| {
-            err catch {};
+            log.debug("Failed to read link {s}: {}. Treating as non-symlink/file", .{ symlink_path, err });
 
             while (!yes and blk: {
                 try stdout.print("Do you want to replace file {s} by a symlink to {s} [y/N]?\n", .{ symlink_path, target_path });
@@ -637,14 +645,20 @@ fn controller(
                 defer m.unlock(common.io);
                 if (condition) |con| con.broadcast(common.io);
             }
-            gui.serverStop() catch {};
-            gui.editorTerminate() catch {};
+            gui.serverStop() catch |err| {
+                log.err("Failed to stop server: {}", .{err});
+            };
+            gui.editorTerminate() catch |err| {
+                log.err("Failed to terminate editor: {}", .{err});
+            };
             return;
         } else if (std.ascii.eqlIgnoreCase(n, "e")) {
             gui.editorShow(cli.options.port.?, .{
                 .commands_host = cli.options.commands,
                 .lsp_host = cli.options.lsp,
-            }) catch {};
+            }) catch |err| {
+                log.err("Failed to show editor: {}", .{err});
+            };
         } else {
             var stderr_buffer: [1024]u8 = undefined;
             var stderr_writer = std.Io.File.stderr().writer(common.io, &stderr_buffer);

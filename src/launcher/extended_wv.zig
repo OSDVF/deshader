@@ -46,8 +46,12 @@ pub const State = struct {
                     log.err("Failed to terminate target: {}", .{err});
                     return;
                 }; // Kill the entire process group
-                std.Io.Clock.Duration.sleep(.{ .raw = .fromMilliseconds(200), .clock = .awake }, common.io) catch {}; // Wait for the target to exit
-                std.posix.kill(-id, std.posix.SIG.KILL) catch {};
+                std.Io.Clock.Duration.sleep(.{ .raw = .fromMilliseconds(200), .clock = .awake }, common.io) catch |err| {
+                    log.err("Failed to sleep while waiting for target: {}", .{err});
+                }; // zlinter-disable-next-line no_swallow_error
+                std.posix.kill(-id, std.posix.SIG.KILL) catch |err| {
+                    log.err("Failed to kill target process group: {}", .{err});
+                };
             }
         }
     }

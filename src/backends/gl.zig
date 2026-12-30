@@ -19,6 +19,7 @@
 // https://github.com/msqrt/shader-printf
 // TODO: deleting objects
 // zlinter-disable no_literal_args - WIP code, so relaxed rules for now
+// zlinter-disable require_doc_comment
 const std = @import("std");
 const builtin = @import("builtin");
 const common = @import("common");
@@ -3194,7 +3195,7 @@ pub export fn glTextureSubImage2D(
     gl.TextureSubImage2D(texture, level, xoffset, yoffset, width, height, format, _type, pixels);
     if (gl.GetError() == gl.NO_ERROR) {
         const c_state = state.getPtr(current.context) orelse return;
-        c_state.tex_target.put(common.allocator, @intCast(texture), format) catch {};
+        c_state.tex_target.put(common.allocator, @intCast(texture), format) catch allocationErrorLog();
     }
 }
 
@@ -3219,7 +3220,7 @@ pub export fn glTextureSubImage3D(
     gl.TextureSubImage3D(texture, level, xoffset, yoffset, zoffset, width, height, depth, format, _type, pixels);
     if (gl.GetError() == gl.NO_ERROR) {
         const c_state = state.getPtr(current.context) orelse return;
-        c_state.tex_target.put(common.allocator, @intCast(texture), format) catch {};
+        c_state.tex_target.put(common.allocator, @intCast(texture), format) catch allocationErrorLog();
     }
 }
 
@@ -3428,7 +3429,7 @@ pub export fn glCompressedTextureSubImage1D(
     gl.CompressedTextureSubImage1D(texture, level, xoffset, width, format, image_size, data);
     if (gl.GetError() == gl.NO_ERROR) {
         const c_state = state.getPtr(current.context) orelse return;
-        c_state.tex_target.put(common.allocator, @intCast(texture), format) catch {};
+        c_state.tex_target.put(common.allocator, @intCast(texture), format) catch allocationErrorLog();
     }
 }
 
@@ -3451,7 +3452,7 @@ pub export fn glCompressedTextureSubImage2D(
     gl.CompressedTextureSubImage2D(texture, level, xoffset, yoffset, width, height, format, image_size, data);
     if (gl.GetError() == gl.NO_ERROR) {
         const c_state = state.getPtr(current.context) orelse return;
-        c_state.tex_target.put(common.allocator, @intCast(texture), format) catch {};
+        c_state.tex_target.put(common.allocator, @intCast(texture), format) catch allocationErrorLog();
     }
 }
 
@@ -3476,7 +3477,7 @@ pub export fn glCompressedTextureSubImage3D(
     gl.CompressedTextureSubImage3D(texture, level, xoffset, yoffset, zoffset, width, height, depth, format, image_size, data);
     if (gl.GetError() == gl.NO_ERROR) {
         const c_state = state.getPtr(current.context) orelse return;
-        c_state.tex_target.put(common.allocator, @intCast(texture), format) catch {};
+        c_state.tex_target.put(common.allocator, @intCast(texture), format) catch allocationErrorLog();
     }
 }
 // zlinter-enable max_positional_args
@@ -3962,6 +3963,11 @@ pub fn supportCheck(extension_iterator: anytype) Support {
         }
     }
     return result;
+}
+
+fn allocationErrorLog() void {
+    log.err("Allocation error in GL instrumentation backend", .{});
+    std.debug.dumpCurrentStackTrace(.{});
 }
 
 noinline fn dumpProcTableErrors(c_state: *ContextState) void {

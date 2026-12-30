@@ -234,7 +234,9 @@ pub fn createEditorProvider(port: u16, options: struct { commands_uri: ?String, 
     }
 
     provide_thread = try std.Thread.spawn(.{}, Provider.run, .{provider});
-    provide_thread.?.setName(common.io, "GUIServer") catch {};
+    provide_thread.?.setName(common.io, "GUIServer") catch |err| {
+        log.err("Failed to set name for GUIServer thread: {}", .{err});
+    };
     return provider;
 }
 
@@ -315,7 +317,9 @@ pub fn editorShow(port: u16, options: struct { commands_host: ?String, lsp_host:
     if (builtin.os.tag == .windows) {
         // On Windows, the GUI runs in a separate thread
         gui_process = try std.Thread.spawn(.{ .allocator = common.allocator }, guiProcess, .{ base_url, "Deshader Editor" });
-        gui_process.?.setName(common.io, "GUI") catch {};
+        gui_process.?.setName(common.io, "GUI") catch |err| {
+            log.err("Failed to set name for GUI thread: {}", .{err});
+        };
         gui_process.?.detach();
     } else {
         // On Unix, the GUI runs in a separate process
@@ -351,7 +355,9 @@ pub fn editorShow(port: u16, options: struct { commands_host: ?String, lsp_host:
                 gui_process = null;
             }
         }.watch, .{});
-        watcher.setName(common.io, "EditorWatch") catch {};
+        watcher.setName(common.io, "EditorWatch") catch |err| {
+            log.err("Failed to set name for EditorWatch thread: {}", .{err});
+        };
         watcher.detach();
     }
 }
