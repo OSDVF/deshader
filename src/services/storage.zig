@@ -495,7 +495,7 @@ pub fn Storage(comptime config: struct { stored: type, nested: type, container: 
         pub fn renameByLocator(self: *Self, locator: StorageModule.Locator(Stored).Name, to: String) !DirOrStored.Content {
             return switch (locator) {
                 .tagged => |path| try self.renamePath(path, to),
-                .untagged => |ref| .{ .tag = try self.assignTag(ref.ref, ref.part, to, .Error) },
+                .untagged => |ref| .{ .tag = try self.assignTag(ref.ref, ref.part, to, .@"error") },
             };
         }
 
@@ -580,12 +580,12 @@ pub fn Storage(comptime config: struct { stored: type, nested: type, container: 
             path: String,
             if_exists: decls.ExistsBehavior,
         ) (Error || std.mem.Allocator.Error)!*StoredTag {
-            if (if_exists == .error_behavior) if (stored.tag) |tag| {
+            if (if_exists == .@"error") if (stored.tag) |tag| {
                 log.err("Tried to put tag {s} to {x} but the pointer has already tag {}", .{ path, getRef(stored), tag });
                 return Error.TagExists;
             };
 
-            var target = try self.makePathRecursive(path, .{ .create_new = true, .overwrite = if_exists != .error_behavior });
+            var target = try self.makePathRecursive(path, .{ .create_new = true, .overwrite = if_exists != .@"error" });
 
             if (target.content == .dir) {
                 log.err("Tried to put tag {s} to {x} but the path is a directory", .{ path, getRef(stored) });

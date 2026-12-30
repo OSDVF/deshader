@@ -1,5 +1,7 @@
 # Deshader 🔦
 
+> Under heavy construction
+
 Shaders are often shiny but sometimes also shady, fishy and stinky!
 
 > What if I could just step-debug that shader as I do with my CPU programs?

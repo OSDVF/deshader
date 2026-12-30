@@ -31,7 +31,7 @@ pub const ExistsBehavior = enum(c_int) {
     /// Link to and existing tag. Does not write any content. When the target tag is deleted, this tag will be deleted too.
     link = 0,
     /// Do not permit collisions
-    error_behavior = 1,
+    @"error" = 1,
     /// Overwrite contents of the target tag. Removes any targeted previous links to other tags.
     /// Tags which pointed to previous content will be linked to the new content.
     overwrite = 2,

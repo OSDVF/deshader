@@ -263,7 +263,7 @@ const actions = struct {
             result.container.language = decls.shaders.LanguageType.glsl;
         }
         result.stored.source = string[0..realLength(stringlen, string)];
-        _ = try current.Shaders.assignTag(.named_strings, result.index, name[0..realLength(namelen, name)], .error_behavior);
+        _ = try current.Shaders.assignTag(.named_strings, result.index, name[0..realLength(namelen, name)], .@"error");
     }
 };
 
@@ -3532,7 +3532,7 @@ pub export fn glObjectLabel(identifier: gl.@"enum", name: gl.uint, length: gl.si
                     while (it.next()) |current_p| {
                         var it2 = std.mem.splitScalar(u8, current_p, ':');
                         var first = it2.first();
-                        var behavior = decls.shaders.ExistsBehavior.error_behavior;
+                        var behavior = decls.shaders.ExistsBehavior.@"error";
                         switch (first[0]) {
                             'l' => {
                                 first = first[1..first.len];
@@ -3554,11 +3554,11 @@ pub export fn glObjectLabel(identifier: gl.@"enum", name: gl.uint, length: gl.si
                             errors.tag(label.?[0..real_length], name, index, err);
                     }
                 } else {
-                    _ = current.Shaders.assignTag(@fromBackingInt(@intCast(name)), 0, label.?[0..real_length], .error_behavior) catch |err|
+                    _ = current.Shaders.assignTag(@fromBackingInt(@intCast(name)), 0, label.?[0..real_length], .@"error") catch |err|
                         errors.tag(label.?[0..real_length], name, 0, err);
                 }
             },
-            gl.PROGRAM => _ = current.Programs.assignTag(@fromBackingInt(@intCast(name)), 0, label.?[0..real_length], .error_behavior) catch |err|
+            gl.PROGRAM => _ = current.Programs.assignTag(@fromBackingInt(@intCast(name)), 0, label.?[0..real_length], .@"error") catch |err|
                 errors.tag(label.?[0..real_length], name, 0, err),
             else => {}, // TODO support other objects?
         }

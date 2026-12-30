@@ -753,36 +753,51 @@ pub const Type = union(enum) {
                     },
                 },
                 7 => switch (identifier[0]) {
-                    'd' => // dmatXxY
-                    if (parseMultidim(identifier[1..], .double, .mat)) |m| return m,
-
-                    'f' => // f64vec2, f32vec3...
-                    if (parseExplicit(identifier[1..], .f)) |m|
-                        return m,
-
-                    'i' => if (parseExplicit(identifier[1..], .i)) |m|
-                        return m
-                    else if (strEql(identifier[1..], "mage")) if (Image.Kind.parse(identifier[5..])) |kind|
-                        return @This(){ .image = .{ .type = .float, .kind = kind } }
-                    else if (strEql(identifier[1..3], "nt")) switch (identifier[4]) {
-                        '6' => if (strEql(identifier[5..], "4_t")) return @This(){ .primitive = .{ .data = .int64_t } },
-                        '1' => if (strEql(identifier[5..], "6_t")) return @This(){ .primitive = .{ .data = .int } },
-                        '3' => if (strEql(identifier[5..], "2_t")) return @This(){ .primitive = .{ .data = .int } },
-                        else => {},
+                    'd' => { // dmatXxY
+                        if (parseMultidim(identifier[1..], .double, .mat)) |m| return m;
                     },
 
-                    'u' => if (parseExplicit(identifier[1..], .u)) |m|
-                        return m
-                    else if (strEql(identifier[1..], "int8_t"))
-                        return @This(){ .primitive = .{ .data = .uint } },
+                    'f' => { // f64vec2, f32vec3...
+                        if (parseExplicit(identifier[1..], .f)) |m| {
+                            return m;
+                        }
+                    },
+
+                    'i' => {
+                        if (parseExplicit(identifier[1..], .i)) |m| {
+                            return m;
+                        } else if (strEql(identifier[1..], "mage")) {
+                            if (Image.Kind.parse(identifier[5..])) |kind| {
+                                return @This(){ .image = .{ .type = .float, .kind = kind } };
+                            }
+                        } else if (strEql(identifier[1..3], "nt")) {
+                            switch (identifier[4]) {
+                                '6' => if (strEql(identifier[5..], "4_t")) return @This(){ .primitive = .{ .data = .int64_t } },
+                                '1' => if (strEql(identifier[5..], "6_t")) return @This(){ .primitive = .{ .data = .int } },
+                                '3' => if (strEql(identifier[5..], "2_t")) return @This(){ .primitive = .{ .data = .int } },
+                                else => {},
+                            }
+                        }
+                    },
+
+                    'u' => {
+                        if (parseExplicit(identifier[1..], .u)) |m| {
+                            return m;
+                        } else if (strEql(identifier[1..], "int8_t")) {
+                            return @This(){ .primitive = .{ .data = .uint } };
+                        }
+                    },
 
                     else => {},
                 },
 
-                8 => if (strEql(identifier, "uint64_t"))
-                    return @This(){ .primitive = .{ .data = .uint64_t } }
-                else if (strEql(identifier, "uint16_t"))
-                    return @This(){ .primitive = .{ .data = .uint } },
+                8 => {
+                    if (strEql(identifier, "uint64_t")) {
+                        return @This(){ .primitive = .{ .data = .uint64_t } };
+                    } else if (strEql(identifier, "uint16_t")) {
+                        return @This(){ .primitive = .{ .data = .uint } };
+                    }
+                },
 
                 else => {
                     var i: usize = 1;
@@ -833,12 +848,15 @@ pub const Type = union(enum) {
                     };
                     if (identifier.len > i) {
                         switch (identifier[i]) {
-                            'i' => if (strEql(identifier[i + 1 ..], "mage")) if (Image.Kind.parse(identifier[i + 5 ..])) |kind|
-                                return @This(){ .image = .{ .type = base, .kind = kind } },
-                            's' => if (strEql(identifier[i + 1 ..], "ampler")) if (Sampler.parse(identifier[i + 7 ..], base)) |sampler|
-                                return @This(){ .sampler = sampler },
-                            't' => if (strEql(identifier[i + 1 ..], "exture")) if (Image.Kind.parse(identifier[i + 7 ..])) |kind|
-                                return @This(){ .texture = .{ .type = base, .kind = kind } },
+                            'i' => if (strEql(identifier[i + 1 ..], "mage")) if (Image.Kind.parse(identifier[i + 5 ..])) |kind| {
+                                return @This(){ .image = .{ .type = base, .kind = kind } };
+                            },
+                            's' => if (strEql(identifier[i + 1 ..], "ampler")) if (Sampler.parse(identifier[i + 7 ..], base)) |sampler| {
+                                return @This(){ .sampler = sampler };
+                            },
+                            't' => if (strEql(identifier[i + 1 ..], "exture")) if (Image.Kind.parse(identifier[i + 7 ..])) |kind| {
+                                return @This(){ .texture = .{ .type = base, .kind = kind } };
+                            },
                             else => {},
                         }
                     }

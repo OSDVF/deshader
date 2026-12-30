@@ -1110,12 +1110,12 @@ pub fn build(b: *std.Build) !void {
     lint_cmd.dependOn(lint_zwanzig_cmd);
 
     // Clean step
-    const clean_step = b.step("clean", "Remove zig-out and zig-cache folders");
+    const clean_step = b.step("clean", "Remove zig-out, .build, and zig-cache folders");
     const clean_run = b.addSystemCommand(switch (builtin.target.os.tag) {
         .windows => &[_]String{ "cmd", "/c", "del", "/s", "/q" },
         .linux, .macos => &[_]String{ "rm", "-rf" },
         else => unreachable,
-    } ++ &[_]String{ "zig-out", ".zig-cache" });
+    } ++ &[_]String{ "zig-out", ".zig-cache", ".build" });
     clean_run.step.dependOn(b.getUninstallStep());
     clean_step.dependOn(&clean_run.step);
 }

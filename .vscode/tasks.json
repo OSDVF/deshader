@@ -180,7 +180,7 @@
     {
       "label": "Check errors",
       "command": "zig",
-      "args": ["build", "examples", "-Dotype=None", "-Dllvm=false"],
+      "args": ["build", "examples", "-Dotype=none", "-Dllvm=false"],
       "group": "build",
       "problemMatcher": "$zig",
     },
@@ -190,7 +190,7 @@
       "args": [
         "build",
         "examples",
-        "-Dotype=None",
+        "-Dotype=none",
         "-Dllvm=false",
         "-DsGLSLang",
         "-Ddependencies=false",

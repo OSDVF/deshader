@@ -99,8 +99,8 @@ pub const transitive_symbols = struct {
                             continue :eachRecursiveProc;
                         }
                     }
-                    if (options.otype != .None) {
-                        const symbol = if (options.otype != .Default and builtin.target.cpu.arch == .x86_64) //
+                    if (options.otype != .none) {
+                        const symbol = if (options.otype != .default and builtin.target.cpu.arch == .x86_64) //
                             createCBackendTrampoline(&@field(transitive_procs, symbol_name)).intercepted
                         else
                             createTrampoline(&@field(transitive_procs, symbol_name)).intercepted;

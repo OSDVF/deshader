@@ -208,10 +208,10 @@ const Command = struct {
     pub const ReturnType = enum {
         c_string,
         c_string_array,
+        none,
         status_code,
         string,
         string_array,
-        none,
     };
 };
 
@@ -1511,7 +1511,7 @@ pub const commands = struct {
                         if (s.tag) |t| {
                             try t.rename(name);
                         } else {
-                            _ = try from.service.Shaders.assignTagTo(s, name, .Error);
+                            _ = try from.service.Shaders.assignTagTo(s, name, .@"error");
                         }
                     } else {
                         return error.TypeMismatch;

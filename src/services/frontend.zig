@@ -663,7 +663,7 @@ pub fn isNesting(comptime t: type) bool {
 
 fn statStorage(
     stor: anytype,
-    locator: @TypeOf(stor.*).locator_type,
+    locator: @TypeOf(stor.*).Locator,
     nested: ?storage.Locator(Shader.SourcePart),
 ) !storage.StatPayload {
     // {target, ?remaining_iterator}
@@ -780,7 +780,7 @@ pub fn stat(self: *@This(), locator: ResourceLocator) !storage.StatPayload {
     var s = switch (locator) {
         .sources => |sources| try statStorage(&self.Shaders, sources, null),
         .programs => |programs| try statStorage(&self.Programs, programs, programs.nested),
-        .capabilities => try self.Shaders.stat(Shader.SourcePart.StorageT.locator_type.Name.untagged_root),
+        .capabilities => try self.Shaders.stat(Shader.SourcePart.StorageT.Locator.Name.untagged_root),
     };
     if (locator.isReadOnly()) {
         s.permissions = .read_only;
@@ -2804,7 +2804,7 @@ fn scanForPragmaDeshader(service: *Service, shader: *Shader.SourcePart, index: u
                                 );
                             },
                             .source => {
-                                _ = try service.Shaders.assignTagTo(shader, opts.positionals[0], .error_behavior);
+                                _ = try service.Shaders.assignTagTo(shader, opts.positionals[0], .@"error");
                             },
                             .@"source-link" => {
                                 _ = try service.Shaders.assignTagTo(shader, opts.positionals[0], .link);
