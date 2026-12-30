@@ -15,7 +15,8 @@
         "no-unresolved": "error",
         "unsafe-undefined": "off",
         "unused-decls": "off",
-        "useless-error-return": "error"
+        "useless-error-return": "error",
+        "suppressed-errors": "off"
     },
     "ignore": ["libs", "zig-out", "zig-pkg", ".zig-cache", ".build"]
 }

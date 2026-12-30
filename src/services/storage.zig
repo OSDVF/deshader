@@ -55,25 +55,34 @@ pub fn Storage(comptime config: struct { stored: type, nested: type, container: 
     // zlinter-enable declaration_naming
     // zlinter-enable field_naming
     return struct {
+        /// References the instantiated storage struct type (`@This()`) for internal use.
         pub const Self = @This();
+        /// Configuration options governing recursive traversal, physical file sync, metadata inclusion, and nested suffixes during listing.
         pub const ListOptions = struct {
             recursive: bool = false,
             physical: bool = false,
             meta: bool = false,
             nested_postfix: ?String = null,
         };
+        /// Options controlling path creation behavior, such as whether to create missing directories,
+        /// overwrite existing entries, or force directory creation.
         pub const MakePathOptions = struct {
             create_new: bool = false,
             overwrite: bool = false,
             create_as_dir: bool = false,
         };
+        /// Compile-time boolean flag indicating whether the storage container holds multiple parted shader items per reference.
         pub const is_parted = Container != void;
+        /// Type alias for a virtual directory containing `Stored` items.
         pub const StoredDir = Dir(Stored);
+        /// Type alias for a tag pointing to a `Stored` item.
         pub const StoredTag = Tag(Stored);
         /// Stores a list of untagged shader parts
         pub const stored_or_container = if (is_parted) Container else Stored;
+        /// Unmanaged hash map mapping shader/resource references (`Ref`) to their corresponding container or stored items.
         pub const RefMap = std.AutoHashMapUnmanaged(stored_or_container.Ref, *stored_or_container);
         // zlinter-disable-next-line declaration_naming - false positive
+        /// Path and resource locator struct, specialized for either flat storage or nested resource hierarchies.
         pub const Locator = if (Nested == void) StorageModule.Locator(Stored) else StorageModule.Locator(Stored).Nesting(Nested);
         /// programs / source parts mapped by tag
         tagged_root: StoredDir,
@@ -84,6 +93,7 @@ pub fn Storage(comptime config: struct { stored: type, nested: type, container: 
         bus: common.EventDispatcher(StoredTag.Event, false),
         nested_bus: if (Nested != void) *common.EventDispatcher(Tag(Nested).Event, false) else void,
 
+        /// Initializes the storage engine with the provided memory allocator and event dispatchers for nested tag notifications.
         pub fn init(alloc: std.mem.Allocator, nested_bus: if (Nested == void) void else *common.EventDispatcher(Tag(Nested).Event, false)) @This() {
             return @This(){
                 .allocator = alloc,
@@ -112,6 +122,9 @@ pub fn Storage(comptime config: struct { stored: type, nested: type, container: 
 
             /// Append to an existing parted []Stored with same ref or create a new Stored (parts list) with that ref.
             /// The returned result has `undefined` content.
+            /// - `ref`: Reference key identifying the stored shader/parts.
+            /// Errors:
+            /// - `std.mem.Allocator.Error`: Returned when memory allocation for the pool entry or parts list fails.
             pub fn appendUntagged(self: *Self, ref: Stored.Ref) !AppendUntaggedResult {
                 if (Stored == void) {
                     @compileError("This storage stores void");
@@ -136,9 +149,18 @@ pub fn Storage(comptime config: struct { stored: type, nested: type, container: 
             }
         };
 
+        /// Appends an untagged shader part or container if parted storage is enabled.
         pub const append_untagged = if (is_parted) parted.appendUntagged;
 
         const not_nested = struct {
+            /// Retrieves a list of zero-terminated path strings (`[]CString`) matching the specified locator and list options in
+            /// a non-nested storage layout.
+            /// - `allocator`: Allocator used for creating the resulting path strings and array.
+            /// - `locator`: Locator structure addressing the target directory or resource.
+            /// - `options`: List options governing recursive traversal, physical syncing, and metadata.
+            /// Errors:
+            /// - `std.mem.Allocator.Error`: Returned when allocating memory for path strings or list collections fails.
+            /// - `Error`: Returned when directory traversal or path resolution fails.
             pub fn list(
                 self: *const Self,
                 allocator: std.mem.Allocator,
@@ -150,6 +172,15 @@ pub fn Storage(comptime config: struct { stored: type, nested: type, container: 
         };
 
         const nested = struct {
+            /// Resolves and returns a pointer to the nested resource (`*Nested`) identified by the parent stored item name and the
+            /// nested resource name.
+            /// - `locator`: Name locator identifying the parent stored item.
+            /// - `n`: Name locator identifying the nested resource.
+            /// Errors:
+            /// - `std.mem.Allocator.Error`: Returned when allocating memory during path resolution fails.
+            /// - `Error.DirExists`: Returned if the resolved content is not a valid nested resource container.
+            /// - `Error.TargetNotFound`: Returned if the parent stored target does not exist.
+            /// - `Error.InvalidPath`: Returned if the path traversal or root lookup is invalid.
             pub fn getNestedByLocator(
                 self: *Self,
                 locator: StorageModule.Locator(Stored).Name,
@@ -161,6 +192,13 @@ pub fn Storage(comptime config: struct { stored: type, nested: type, container: 
                 }
             }
 
+            /// Resolves a directory, tag, or nested resource content union based on the provided locator names.
+            /// - `locator`: Name locator identifying the parent stored item.
+            /// - `n`: Optional name locator identifying the nested resource.
+            /// Errors:
+            /// - `std.mem.Allocator.Error`: Returned when allocating memory during path resolution fails.
+            /// - `Error.TargetNotFound`: Returned if the requested untagged reference cannot be found in storage.
+            /// - `Error.InvalidPath`: Returned if a root locator is passed where a nested resource is expected.
             pub fn getByLocator(
                 self: *Self,
                 locator: StorageModule.Locator(Stored).Name,
@@ -189,10 +227,23 @@ pub fn Storage(comptime config: struct { stored: type, nested: type, container: 
                 }
             }
 
+            /// Joins and returns the zero-terminated path string for the untagged virtual root directory.
+            /// - `allocator`: Allocator used for allocating the joined path string.
+            /// - `path`: Base path string to join with the untagged prefix.
+            /// Errors:
+            /// - `std.mem.Allocator.Error`: Returned when allocating memory for the joined path string fails.
             pub fn untaggedRoot(allocator: std.mem.Allocator, path: String) !CString {
                 return try std.Io.Dir.path.joinZ(allocator, &.{ path, untagged_path[1..] ++ "/" });
             }
 
+            /// Retrieves a list of zero-terminated path strings (`[]CString`) matching the specified locator and list options in
+            /// a nested storage layout.
+            /// - `allocator`: Allocator used for creating the resulting path strings and array.
+            /// - `locator`: Locator structure addressing the target directory or resource.
+            /// - `options`: List options governing recursive traversal, physical syncing, and metadata.
+            /// Errors:
+            /// - `std.mem.Allocator.Error`: Returned when allocating memory for path strings or list collections fails.
+            /// - `Error`: Returned when directory traversal or path resolution fails.
             pub fn list(
                 self: *const Self,
                 allocator: std.mem.Allocator,
@@ -203,9 +254,13 @@ pub fn Storage(comptime config: struct { stored: type, nested: type, container: 
             }
         };
 
+        /// Conditional alias for `nested.getNestedByLocator` when nested storage is enabled.
         pub const get_nested_by_locator = if (Nested != void) nested.getNestedByLocator;
+        /// Conditional alias for `nested.getByLocator` when nested storage is enabled.
         pub const get_by_locator = if (Nested != void) nested.getByLocator;
+        /// Conditional alias for `nested.untaggedRoot` when nested storage is enabled.
         pub const untagged = if (Nested != void) nested.untaggedRoot;
+        /// Conditional alias dispatching listing requests between non-nested and nested implementations.
         pub const list = if (Nested == void) not_nested.list else nested.list;
 
         fn getInnerType(t: type) type {
@@ -219,7 +274,8 @@ pub fn Storage(comptime config: struct { stored: type, nested: type, container: 
             return result;
         }
 
-        /// Pass any args that the `Stored` wants for its `deinit` function
+        /// Deinitializes the storage engine, freeing all resources, events, maps, and stored items.
+        /// - `args`: Extra arguments passed to the underlying `Stored.deinit` function.
         pub fn deinit(self: *@This(), args: anytype) void {
             self.bus.deinit();
             self.tagged_root.deinit();
@@ -254,8 +310,13 @@ pub fn Storage(comptime config: struct { stored: type, nested: type, container: 
             }
         }
 
-        /// Lists existing tags and directories
-        /// the returned paths are relative to `path`
+        /// Lists existing tags and directories relative to the specified path.
+        /// - `allocator`: Allocator used to construct result lists and path strings.
+        /// - `path`: Virtual path from which to list contents.
+        /// - `options`: Options governing recursion, physical directory merging, and metadata inclusion.
+        /// Errors:
+        /// - `std.mem.Allocator.Error`: Returned when memory allocation for stack or result arrays fails.
+        /// - `Error.DirectoryNotFound`: Returned if listing is requested on a file resource instead of a directory.
         pub fn listDir(
             self: *const @This(),
             allocator: std.mem.Allocator,
@@ -439,6 +500,14 @@ pub fn Storage(comptime config: struct { stored: type, nested: type, container: 
 
         /// If `ref_or_root == 0` this function lists all untagged objects.
         /// Otherwise it lists nested objects under this untagged resource.
+        /// - `allocator`: Allocator used to create path strings and output slice.
+        /// - `ref_or_root`: Reference key or root identifier for untagged items.
+        /// - `meta`: Whether to include meta file variants.
+        /// - `nested_postfix`: Optional postfix for nested items.
+        /// - `nested_untagged`: Optional boolean indicating whether to list untagged nested items.
+        /// Errors:
+        /// - `std.mem.Allocator.Error`: Returned when memory allocation for strings or output array fails.
+        /// - `Error.TargetNotFound`: Returned if the requested untagged reference does not exist.
         pub fn listUntagged(
             self: *const @This(),
             allocator: std.mem.Allocator,
@@ -493,6 +562,12 @@ pub fn Storage(comptime config: struct { stored: type, nested: type, container: 
             return result.toOwnedSlice(allocator);
         }
 
+        /// Renames a storage entry addressed by locator.
+        /// - `locator`: Locator identifying the tag or untagged item to rename.
+        /// - `to`: New name or path for the target resource.
+        /// Errors:
+        /// - `std.mem.Allocator.Error`: Returned when memory allocation fails during path operations.
+        /// - `Error`: Returned when renaming or path creation fails.
         pub fn renameByLocator(self: *Self, locator: StorageModule.Locator(Stored).Name, to: String) !DirOrStored.Content {
             return switch (locator) {
                 .tagged => |path| try self.renamePath(path, to),
@@ -504,7 +579,13 @@ pub fn Storage(comptime config: struct { stored: type, nested: type, container: 
             log.err("InvalidPath: Cannot rename {s}. It is protected.", .{path});
         }
 
-        /// Rename a directory or a tagged file
+        /// Rename a directory or a tagged file.
+        /// - `from`: Current path of the directory or tagged file.
+        /// - `to`: Target path to rename or move the item to.
+        /// Errors:
+        /// - `std.mem.Allocator.Error`: Returned when allocating memory for path duplication fails.
+        /// - `Error.InvalidPath`: Returned if the rename operation violates path constraints (e.g. moving across non-base levels for nested items).
+        /// - `Error.TagExists` / `Error.DirExists`: Returned if the destination target conflicts with existing nodes.
         pub fn renamePath(self: *Self, from: String, to: String) !DirOrStored.Content {
             const existing = try self.makePathRecursive(from, .{});
             std.debug.assert(existing.is_new == false);
@@ -557,7 +638,16 @@ pub fn Storage(comptime config: struct { stored: type, nested: type, container: 
             }
         }
 
-        /// the content has to exist in the untagged storage
+        /// Assigns a tag to an existing untagged content item specified by reference and index.
+        /// - `ref`: Reference key of the untagged content.
+        /// - `index`: Part index (if parted storage).
+        /// - `path`: Target virtual path for the tag.
+        /// - `if_exists`: Behavior strategy if the tag path already exists.
+        /// Errors:
+        /// - `std.mem.Allocator.Error`: Returned when allocating memory during path creation or tagging.
+        /// - `Error.TargetNotFound`: Returned if the untagged reference does not exist in storage.
+        /// - `Error.TagExists`: Returned if a tag already exists at the path and `if_exists` is `.error`.
+        /// - `Error.DirExists`: Returned if the path points to a directory.
         pub fn assignTag(
             self: *@This(),
             ref: Stored.Ref,
@@ -574,7 +664,14 @@ pub fn Storage(comptime config: struct { stored: type, nested: type, container: 
             }
         }
 
-        /// the content has to exist in the untagged storage
+        /// Assigns a tag directly to a stored item reference.
+        /// - `stored`: Pointer to the stored item.
+        /// - `path`: Target virtual path for the tag.
+        /// - `if_exists`: Behavior strategy if the tag path already exists.
+        /// Errors:
+        /// - `std.mem.Allocator.Error`: Returned when allocating memory during path creation or backlink storage.
+        /// - `Error.TagExists`: Returned if a tag already exists at the path and `if_exists` is `.error`.
+        /// - `Error.DirExists`: Returned if the target path points to an existing directory.
         pub fn assignTagTo(
             self: *@This(),
             stored: *Stored,
@@ -606,6 +703,11 @@ pub fn Storage(comptime config: struct { stored: type, nested: type, container: 
             return target.content.tag;
         }
 
+        /// Creates a virtual directory at the specified path.
+        /// - `path`: Virtual path of the directory to create.
+        /// Errors:
+        /// - `std.mem.Allocator.Error`: Returned when allocating memory for directory nodes or paths.
+        /// - `Error`: Returned if path creation fails or encounters conflicts.
         pub fn mkdir(self: *@This(), path: String) !*Dir(Stored) {
             return (try self.makePathRecursive(path, .{ .create_new = true, .create_as_dir = true })).content.dir;
         }
@@ -836,6 +938,9 @@ pub fn Storage(comptime config: struct { stored: type, nested: type, container: 
             }
         }
 
+        /// Resolves `path` and returns it.
+        /// Errors
+        /// - `Error.TagExists` when the path points to a file
         pub fn getDirByPath(self: *@This(), path: String) !*Dir(Stored) {
             const ptr = try self.makePathRecursive(path, .{});
             switch (ptr.content) {
