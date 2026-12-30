@@ -1084,48 +1084,7 @@ pub fn build(b: *std.Build) !void {
         var lint_builder = zlinter.builder(b, .{ .optimize = .ReleaseSafe });
         inline for (@typeInfo(zlinter.BuiltinLintRule).@"enum".field_values) |rule_value| {
             const rule: zlinter.BuiltinLintRule = @fromBackingInt(@intCast(rule_value));
-            lint_builder.addRule(.{ .builtin = rule }, switch (rule) {
-                // Project style: struct fields snake_case except DAP/GL mirror
-                // structs (debug.zig, gl.zig) which keep their wire format ->
-                // warnings. Enum fields are domain-dependent (TitleCase for
-                // internal enums, wire names like `gl_vertex`/`request` for
-                // GL/DAP mirrors) -> warnings.
-                .field_naming => .{
-                    .enum_field = .{ .warning = .title_case },
-                    .struct_field = .{ .warning = .snake_case },
-                    .struct_field_that_is_type = .{ .warning = .snake_case },
-                    .union_field = .{ .warning = .snake_case },
-                },
-                // Project style: constants, locals and factory functions are
-                // mixed -> warnings. Namespace declarations are TitleCase when
-                // exported (`pub const Log = ...`) but plain imports stay
-                // lowercase (`const std = @import("std")`) -> warnings.
-                .declaration_naming => .{
-                    .decl_that_is_namespace = .{ .warning = .title_case },
-                    .const_decl = .{ .warning = .snake_case },
-                    .var_decl = .{ .warning = .snake_case },
-                    .decl_that_is_type = .{ .warning = .title_case },
-                    .decl_that_is_fn = .{ .warning = .camel_case },
-                    .decl_that_is_type_fn = .{ .warning = .title_case },
-                },
-                // Exported C ABI functions follow external naming conventions.
-                .function_naming => .{
-                    .exclude_export = true,
-                    .function = .{ .warning = .camel_case },
-                    .function_that_returns_type = .{ .warning = .title_case },
-                    .function_arg = .{ .warning = .snake_case },
-                    .function_arg_that_is_type = .{ .warning = .title_case },
-                    .function_arg_that_is_fn = .{ .warning = .camel_case },
-                },
-                // The project intentionally keeps module-per-file naming
-                // (commands.zig, processor.zig, ...) - see README lint section.
-                .file_naming => .{ .file_namespace = .off, .file_struct = .off },
-                // Global service state is the established architecture here.
-                .no_global_vars => .{ .severity = .warning },
-                // Allow unlabeled continue one level deeper than the default.
-                .require_labeled_continue => .{ .max_unlabeled_depth = 3 },
-                else => .{},
-            });
+            lint_builder.addRule(.{ .builtin = rule }, .{});
         }
         lint_builder.addPaths(.{
             .include_dirs = &.{ b.path("src"), b.path("examples"), b.path("bootstrap") },

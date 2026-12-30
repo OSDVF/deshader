@@ -286,16 +286,17 @@ The files inside `include/` are API definitions for use in your application.
 
 #### Linting
 
-Three linters are configured for this project:
+Three linters are configured for this project and they run in `pre-commit` hook:
 
-- **[ZLint](https://github.com/DonIsaac/zlint)** — editor (VS Code extension above) and the pre-commit hook; config in `zlint.json`.
-- **[zlinter](https://github.com/KurtWagner/zlinter)** — build-integrated analyzer (config in `build.zig`).
-- **[zwanzig](https://github.com/forketyfork/zwanzig)** — standalone analyzer (config in `.zwanzig.json`).
+- **[ZLint v0.11.0](https://github.com/DonIsaac/zlint)** — standalone and editor (VS Code extension above); config in `zlint.json`.
+- **[zlinter](https://github.com/KurtWagner/zlinter)** — standalone and as a build step (config in `build.zig` and per-folder `zlinter.zon`).
+- **[zwanzig](https://github.com/forketyfork/zwanzig)** — standalone and as a build step (config in `.zwanzig.json`).
 
 ```sh
-zig build lint           # run both build-integrated linters (zlinter + zwanzig)
-zig build lint-zlinter   # zlinter only (fails on errors; warnings are informational)
-zig build lint-zwanzig   # zwanzig only (fails on any finding, warnings included)
+zlint                    # run Zlint
+zig build lint           # run both Zlinter and Zwanzig build-integrated linters (zlinter + zwanzig)
+zig build lint-zlinter   # Zlinter only (fails on errors; warnings are informational)
+zig build lint-zwanzig   # Zwanzig only (fails on any finding, warnings included)
 ```
 
 ZLint rules that overlap with zlinter are disabled in `zlint.json` to avoid duplicate

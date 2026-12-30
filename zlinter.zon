@@ -2,14 +2,40 @@
     .rules = .{
         .declaration_naming = .{
             .decl_that_is_namespace = .{ .@"error" = .snake_case },
+            .const_decl = .{ .warning = .snake_case },
+            .var_decl = .{ .warning = .snake_case },
+            .decl_that_is_type = .{ .warning = .title_case },
+            .decl_that_is_fn = .{ .warning = .camel_case },
+            .decl_that_is_type_fn = .{ .warning = .title_case },
             .decl_name_min_len = .off,
         },
+        // Project style: struct fields snake_case except DAP/GL mirror
+        // structs (debug.zig, gl.zig) which keep their wire format ->
+        // warnings.
         .field_naming = .{
             .enum_field = .{ .@"error" = .snake_case },
+            .struct_field = .{ .warning = .snake_case },
+            .struct_field_that_is_type = .{ .warning = .snake_case },
+            .union_field = .{ .warning = .snake_case },
             .error_field_min_len = .off,
             .struct_field_min_len = .off,
             .union_field_min_len = .off,
         },
+        .function_naming = .{
+            // Exported C ABI functions follow external naming conventions.
+            .exclude_export = true,
+            .function = .{ .warning = .camel_case },
+            .function_that_returns_type = .{ .warning = .title_case },
+            .function_arg = .{ .warning = .snake_case },
+            .function_arg_that_is_type = .{ .warning = .title_case },
+            .function_arg_that_is_fn = .{ .warning = .camel_case },
+        },
+        // The project intentionally keeps module-per-file naming
+        // (commands.zig, processor.zig, ...) - see README lint section.
+        .file_naming = .{ .file_namespace = .off, .file_struct = .off },
+        // Global service state is the established architecture here.
+        .no_global_vars = .{ .severity = .warning },
+        // Import ordering managed by zlint instead of zlinter
         .import_ordering = .{
             .severity = .off,
         },
@@ -22,5 +48,7 @@
         .no_panic = .{
             .severity = .off,
         },
+        // Allow unlabeled continue one level deeper than the default.
+        .require_labeled_continue = .{ .max_unlabeled_depth = 3 },
     },
 }
