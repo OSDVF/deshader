@@ -7,14 +7,14 @@
 // MIT + No Capture License (MITNC-1.1). See LICENSE.md for details.
 
 const std = @import("std");
-const positron = @import("positron");
 const builtin = @import("builtin");
 const common = @import("common");
+const positron = @import("positron");
 const log = std.log.scoped(.wGUI);
 
 const String = []const u8;
 const ZString = [:0]const u8;
-const C = @import("c_launcher");
+const c_launcher = @import("c_launcher");
 
 pub const State = struct {
     view: *positron.View,
@@ -74,7 +74,7 @@ pub const State = struct {
 
     /// The returned subprocess wil be in State.target
     pub fn run(s: *State, argv: []String, directory: String, env: ?std.json.ArrayHashMap(String)) !void {
-        var list = std.ArrayListUnmanaged(String).empty;
+        var list = std.ArrayList(String).empty;
         defer list.deinit(common.allocator);
 
         // Append launcher exe as the first argument
@@ -106,10 +106,10 @@ pub const State = struct {
         s.running = true;
 
         if (builtin.target.os.tag != .windows) {
-            _ = C.setpgid(s.target.id.?, 0); // Put the target in its own process group
+            _ = c_launcher.setpgid(s.target.id.?, 0); // Put the target in its own process group
         }
         log.info("Launched PID {d}, path {s}", .{
-            if (builtin.target.os.tag == .windows) C.GetProcessId(s.target.id.?) else s.target.id.?,
+            if (builtin.target.os.tag == .windows) c_launcher.GetProcessId(s.target.id.?) else s.target.id.?,
             list.items[1],
         });
         // TODO redirect stdout to a websocket
@@ -143,26 +143,26 @@ pub const State = struct {
 
 pub fn browseFile(_: *State, current: ZString) ?String {
     // zlinter-disable-next-line no_unsafe_undefined assigned right after by NFD
-    var out_path: ?[*:0]C.nfdchar_t = undefined;
-    const result: C.nfdresult_t = C.NFD_OpenDialog(@ptrCast(&out_path), null, 0, current.ptr);
+    var out_path: ?[*:0]c_launcher.nfdchar_t = undefined;
+    const result: c_launcher.nfdresult_t = c_launcher.NFD_OpenDialog(@ptrCast(&out_path), null, 0, current.ptr);
     switch (result) {
-        C.NFD_OKAY => return if (out_path) |o| std.mem.span(o) else null,
-        C.NFD_CANCEL => return null,
+        c_launcher.NFD_OKAY => return if (out_path) |o| std.mem.span(o) else null,
+        c_launcher.NFD_CANCEL => return null,
         else => {
-            log.err("NFD error: {s}", .{std.mem.span(C.NFD_GetError())});
+            log.err("NFD error: {s}", .{std.mem.span(c_launcher.NFD_GetError())});
             return null;
         },
     }
 }
 
 pub fn browseDirectory(_: *State, current: ZString) ?String {
-    var out_path: ?[*:0]C.nfdchar_t = null;
-    const result: C.nfdresult_t = C.NFD_PickFolder(@ptrCast(&out_path), current.ptr);
+    var out_path: ?[*:0]c_launcher.nfdchar_t = null;
+    const result: c_launcher.nfdresult_t = c_launcher.NFD_PickFolder(@ptrCast(&out_path), current.ptr);
     switch (result) {
-        C.NFD_OKAY => return if (out_path) |o| std.mem.span(o) else null,
-        C.NFD_CANCEL => return null,
+        c_launcher.NFD_OKAY => return if (out_path) |o| std.mem.span(o) else null,
+        c_launcher.NFD_CANCEL => return null,
         else => {
-            log.err("NFD error: {s}", .{std.mem.span(C.NFD_GetError())});
+            log.err("NFD error: {s}", .{std.mem.span(c_launcher.NFD_GetError())});
             return null;
         },
     }

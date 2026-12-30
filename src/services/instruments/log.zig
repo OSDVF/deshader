@@ -27,7 +27,7 @@ pub fn setup(processor: *Processor) anyerror!void {
     if (processor.config.support.buffers) {
         const stor = try processor.addStorage(
             id,
-            .PreferBuffer,
+            .prefer_buffer,
             .@"4U32",
             null,
             null,

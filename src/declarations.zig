@@ -9,5 +9,5 @@
 //! Container module for importing various declaration modules
 
 pub const instrumentation = @import("declarations/instrumentation.zig");
-pub const types = @import("declarations/types.zig");
 pub const shaders = @import("declarations/shaders.zig");
+pub const types = @import("declarations/types.zig");

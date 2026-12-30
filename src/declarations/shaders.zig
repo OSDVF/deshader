@@ -29,17 +29,17 @@ const CString = [*:0]const u8;
 
 pub const ExistsBehavior = enum(c_int) {
     /// Link to and existing tag. Does not write any content. When the target tag is deleted, this tag will be deleted too.
-    Link = 0,
+    link = 0,
     /// Do not permit collisions
-    Error = 1,
+    error_behavior = 1,
     /// Overwrite contents of the target tag. Removes any targeted previous links to other tags.
     /// Tags which pointed to previous content will be linked to the new content.
-    Overwrite = 2,
+    overwrite = 2,
 };
 
 /// Non-exhaustive enumeration type
 /// Shader language can be graphics API backend agnostic so it is stored separately
-pub const LanguageType = enum(c_int) { GLSL = 1, _ };
+pub const LanguageType = enum(c_int) { glsl = 1, _ };
 
 /// Specifies both shader stage type (vertex, fragment...) and API backend type (GL, VK...)
 pub const StageType = enum(c_int) {

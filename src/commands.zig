@@ -9,36 +9,36 @@
 // zlinter-disable no_literal_args - this file is heavily WIP so the rules are kind of relaxed
 const std = @import("std");
 const builtin = @import("builtin");
+const httpz = @import("httpz");
 const positron = @import("positron");
 const websocket = @import("websocket");
-const httpz = @import("httpz");
 
-const analyzer = @import("glsl_analyzer");
 const common = @import("common");
+const analyzer = @import("glsl_analyzer");
 const logging = common.logging;
-const DeshaderLog = common.log;
+
 const build_options = @import("options");
-const storage = @import("services/storage.zig");
 const dap = @import("services/debug.zig");
-const frontend = @import("services/frontend.zig");
+const Frontend = @import("services/frontend.zig");
 const instruments = @import("services/instruments.zig");
+const storage = @import("services/storage.zig");
 
 const String = []const u8;
 const CString = [*:0]const u8;
-const logParsing = false;
+const log_parsing = false;
 
 /// Global Deshader user settings
 pub const setting_vars = struct {
-    pub var forceSupport: bool = false;
-    pub var logIntoResponses = false;
+    pub var force_support: bool = false;
+    pub var log_into_responses = false;
     /// Insert #pragma debug directive into each instrumented shader
-    pub var pragmaDebug: bool = false;
-    pub var savePhysically: bool = true;
+    pub var pragma_debug: bool = false;
+    pub var save_physically: bool = true;
     /// Are shader parts automatically merged in glShaderSource? (so they will all belong to the same tag)
-    pub var singleChunkShader: bool = true;
-    pub var stackTraces: bool = false;
+    pub var single_chunk_shader: bool = true;
+    pub var stack_traces: bool = false;
     /// Unpause the debugging loop after all clients disconnect
-    pub var unpauseAfterDisconnect: bool = true;
+    pub var unpause_after_disconnect: bool = true;
 };
 
 pub const MutliListener = @This();
@@ -72,7 +72,7 @@ const Command = struct {
         };
 
         try switch (target_command.return_type) {
-            .Void => switch (target_command.argument_count) {
+            .none => switch (target_command.argument_count) {
                 0 => handle(
                     context,
                     @as(*const fn () anyerror!void, @ptrCast(@alignCast(target_command.command)))(),
@@ -93,7 +93,7 @@ const Command = struct {
                 ),
                 else => unreachable,
             },
-            .String => switch (target_command.argument_count) {
+            .string => switch (target_command.argument_count) {
                 0 => handle(
                     context,
                     @as(*const fn () anyerror!String, @ptrCast(@alignCast(target_command.command)))(),
@@ -114,7 +114,7 @@ const Command = struct {
                 ),
                 else => unreachable,
             },
-            .CString => switch (target_command.argument_count) {
+            .c_string => switch (target_command.argument_count) {
                 0 => handle(
                     context,
                     @as(*const fn () anyerror!CString, @ptrCast(@alignCast(target_command.command)))(),
@@ -136,7 +136,7 @@ const Command = struct {
                 else => unreachable,
             },
 
-            .CStringArray => switch (target_command.argument_count) {
+            .c_string_array => switch (target_command.argument_count) {
                 0 => handle(
                     context,
                     @as(*const fn () anyerror![]const CString, @ptrCast(@alignCast(target_command.command)))(),
@@ -157,7 +157,7 @@ const Command = struct {
                 ),
                 else => unreachable,
             },
-            .StringArray => switch (target_command.argument_count) {
+            .string_array => switch (target_command.argument_count) {
                 0 => handle(
                     context,
                     @as(*const fn () anyerror![]const String, @ptrCast(@alignCast(target_command.command)))(),
@@ -178,7 +178,7 @@ const Command = struct {
                 ),
                 else => unreachable,
             },
-            .StatusCode => switch (target_command.argument_count) {
+            .status_code => switch (target_command.argument_count) {
                 0 => handle(
                     context,
                     @as(*const fn () anyerror!std.http.Status, @ptrCast(@alignCast(target_command.command)))(),
@@ -206,20 +206,20 @@ const Command = struct {
     }
 
     pub const ReturnType = enum {
-        Void,
-        CString,
-        String,
-        CStringArray,
-        StringArray,
-        StatusCode,
+        c_string,
+        c_string_array,
+        status_code,
+        string,
+        string_array,
+        none,
     };
 };
 
-const Provider = positron.Provider(Handler);
+const provider = positron.Provider(handler);
 pub const Config = struct {
     protocol: enum {
-        WS,
-        HTTP,
+        http,
+        websocket,
     },
     host: String,
     port: u16,
@@ -227,12 +227,12 @@ pub const Config = struct {
 const json_options = std.json.Stringify.Options{ .whitespace = .minified, .emit_null_optional_fields = false };
 
 // various command providers
-http: ?*Provider = null,
+http: ?*provider = null,
 // TODO make this array safe with mutex
 // zlinter-disable-next-line no_unsafe_undefined - private variable assigned in the `start()` function
 ws: std.ArrayList(*websocket.Conn) = undefined,
 
-ws_configs: std.ArrayListUnmanaged(websocket.Config) = .empty,
+ws_configs: std.ArrayList(websocket.Config) = .empty,
 
 provide_thread: ?std.Thread = null,
 websocket_thread: ?std.Thread = null,
@@ -253,7 +253,7 @@ pub fn start(allocator: std.mem.Allocator, config: []const Config) !*@This() {
     self.ws = .empty;
     errdefer self.ws.deinit(allocator);
 
-    var http_configs = std.ArrayListUnmanaged(Config).empty;
+    var http_configs = std.ArrayList(Config).empty;
     defer http_configs.deinit(allocator);
 
     self.provider_arena = std.heap.ArenaAllocator.init(allocator);
@@ -261,11 +261,11 @@ pub fn start(allocator: std.mem.Allocator, config: []const Config) !*@This() {
     // Filter configs
     for (config) |c| {
         try switch (c.protocol) {
-            .WS => self.ws_configs.append(allocator, websocket.Config{
+            .websocket => self.ws_configs.append(allocator, websocket.Config{
                 .address = try allocator.dupe(u8, c.host),
                 .port = c.port,
             }),
-            .HTTP => http_configs.append(allocator, c),
+            .http => http_configs.append(allocator, c),
         };
     }
 
@@ -274,13 +274,13 @@ pub fn start(allocator: std.mem.Allocator, config: []const Config) !*@This() {
 
     // WS Command Listener
     for (self.ws_configs.items) |ws_config| {
-        DeshaderLog.info(
+        common.log.info(
             "Starting websocket listener on {s}:{d} from {s}",
             .{ ws_config.address, ws_config.port, common.selfExePath() catch "?" },
         );
         if (!try common.isPortFree(ws_config.address, ws_config.port)) {
             addr_in_use = true;
-            DeshaderLog.err("Port {d} is already in use", .{ws_config.port});
+            common.log.err("Port {d} is already in use", .{ws_config.port});
         }
         some_started = true;
 
@@ -288,14 +288,14 @@ pub fn start(allocator: std.mem.Allocator, config: []const Config) !*@This() {
             .{ .allocator = common.allocator },
             struct {
                 fn listen(list: *MutliListener, conf: websocket.Config) void {
-                    var alloc = common.GPA{};
+                    var alloc = common.initGpa();
                     defer _ = alloc.deinit();
 
                     var listener = websocket.Server(WSHandler).init(common.io, alloc.allocator(), conf) catch |err|
-                        return DeshaderLog.err("Error while creating webscoket listener: {any}", .{err});
+                        return common.log.err("Error while creating webscoket listener: {any}", .{err});
 
                     listener.listen(list) catch |err|
-                        DeshaderLog.err("Error while listening for websocket commands: {any}", .{err});
+                        common.log.err("Error while listening for websocket commands: {any}", .{err});
                 }
             }.listen,
             .{ self, ws_config },
@@ -305,9 +305,9 @@ pub fn start(allocator: std.mem.Allocator, config: []const Config) !*@This() {
 
     // HTTP Command listener
     for (http_configs.items) |http_config| { // TODO select interface to run on
-        DeshaderLog.info("Starting HTTP listener on {s}:{d} from {s}", .{ http_config.host, http_config.port, common.selfExePath() catch "?" });
+        common.log.info("Starting HTTP listener on {s}:{d} from {s}", .{ http_config.host, http_config.port, common.selfExePath() catch "?" });
 
-        self.http = try Provider.create(self.provider_arena.allocator(), common.io, .{ .address = .localhost(http_config.port) }, .{}, .{});
+        self.http = try provider.create(self.provider_arena.allocator(), common.io, .{ .address = .localhost(http_config.port) }, .{}, .{});
         errdefer {
             self.http.?.destroy();
             self.http = null;
@@ -317,9 +317,9 @@ pub fn start(allocator: std.mem.Allocator, config: []const Config) !*@This() {
         self.http.?.handler.not_found_text = "Unknown command";
 
         self.provide_thread = try std.Thread.spawn(.{ .allocator = common.allocator }, struct {
-            fn wrapper(provider: *Provider) void {
-                provider.run() catch |err| {
-                    DeshaderLog.err("Error while providing HTTP commands: {any}", .{err});
+            fn wrapper(p: *provider) void {
+                p.run() catch |err| {
+                    common.log.err("Error while providing HTTP commands: {any}", .{err});
                 };
             }
         }.wrapper, .{self.http.?});
@@ -327,7 +327,7 @@ pub fn start(allocator: std.mem.Allocator, config: []const Config) !*@This() {
     }
 
     if (!some_started) {
-        DeshaderLog.warn("No listeners started", .{});
+        common.log.warn("No listeners started", .{});
         if (addr_in_use) {
             return error.AddressInUse;
         }
@@ -353,7 +353,7 @@ pub fn stop(self: *@This()) void {
             if (ws.stream.shutdown(common.io, .both)) {
                 shutdown = true;
             } else |e| {
-                DeshaderLog.err("Error while shutting down websocket: {}", .{e});
+                common.log.err("Error while shutting down websocket: {}", .{e});
             }
         }
     }
@@ -372,12 +372,12 @@ pub fn stop(self: *@This()) void {
 //
 // Implement various command backends
 //
-const Handler = struct {
+const handler = struct {
     // zlinter-disable-next-line no_unsafe_undefined - assigned hopefully before use in `action()`
     var writer: httpz.Response.Writer = undefined;
 
     fn log(level: std.log.Level, scope: String, message: String) void {
-        const result = std.fmt.allocPrint(common.allocator, "{s} ({s}): {s}", .{ scope, @tagName(level), message }) catch return;
+        const result = common.allocator.print("{s} ({s}): {s}", .{ scope, @tagName(level), message }) catch return;
         defer common.allocator.free(result);
         writer.writeAll(result) catch |err| {
             var listener_was_set = false;
@@ -388,18 +388,18 @@ const Handler = struct {
             defer if (listener_was_set) {
                 logging.log_listener = log;
             };
-            DeshaderLog.err("Error while logging into response: {any}", .{err});
+            common.log.err("Error while logging into response: {any}", .{err});
         };
     }
 
-    pub fn handle(handler: *Provider.WrappedHandler, req: *httpz.Request, res: *httpz.Response) void {
-        const dispatchable_action = handler.provider.server._router.route(req.method, req.method_string, req.url.path, req.params);
+    pub fn handle(wrapped_handler: *provider.WrappedHandler, req: *httpz.Request, res: *httpz.Response) void {
+        const dispatchable_action = wrapped_handler.provider.server._router.route(req.method, req.method_string, req.url.path, req.params);
 
-        var executor = Provider.Server.Executor{
+        var executor = provider.Server.Executor{
             .index = 0,
             .req = &req,
             .res = &res,
-            .handler = handler,
+            .handler = wrapped_handler,
             // zlinter-disable-next-line no_unsafe_undefined - assigned in the next if;
             .middlewares = undefined,
             .dispatchable_action = dispatchable_action,
@@ -413,9 +413,9 @@ const Handler = struct {
                 break :blk executor.next();
             }
             req.route_data = null;
-            executor.middlewares = handler.provider.server._middlewares;
+            executor.middlewares = wrapped_handler.provider.server._middlewares;
 
-            break :blk handler.wrapped.action(req, res);
+            break :blk wrapped_handler.wrapped.action(req, res);
         } catch |err| {
             res.status = 500;
             res.body = "Internal Server Error";
@@ -423,8 +423,8 @@ const Handler = struct {
         };
     }
 
-    fn action(_: *Provider, req: *httpz.Request, res: *httpz.Response) !void {
-        if (setting_vars.logIntoResponses) {
+    fn action(_: *provider, req: *httpz.Request, res: *httpz.Response) !void {
+        if (setting_vars.log_into_responses) {
             writer = try res.writer();
             logging.log_listener = log;
         } else {
@@ -466,14 +466,14 @@ const Handler = struct {
             res.status = std.http.Status.internal_server_error;
 
             const fmt = "Error while executing command {s}: {} at\n{?}";
-            const stack = if (setting_vars.stackTraces) blk: {
+            const stack = if (setting_vars.stack_traces) blk: {
                 const s = @errorReturnTrace();
-                DeshaderLog.err(fmt, .{ command_echo, err, s });
+                common.log.err(fmt, .{ command_echo, err, s });
                 break :blk s;
             } else &common.null_trace;
 
-            const result = try std.fmt.allocPrint(res.arena, fmt, .{ command_echo, err, stack });
-            DeshaderLog.err("{s}", .{result});
+            const result = try res.arena.print(fmt, .{ command_echo, err, stack });
+            common.log.err("{s}", .{result});
             res.body = result;
         }
     }
@@ -484,7 +484,6 @@ const WSHandler = struct {
     context: *MutliListener,
 
     const Conn = websocket.Conn;
-    const Message = websocket.Message;
     const Handshake = websocket.Handshake;
 
     pub fn init(h: *Handshake, conn: *Conn, context: *MutliListener) !@This() {
@@ -549,7 +548,7 @@ const WSHandler = struct {
                 },
                 std.http.Status => {
                     try self.writeAll(.text, &.{
-                        try std.fmt.bufPrint(&http_code_buffer, "{d}", .{@as(std.http.Status, result)}),
+                        try std.mem.print(&http_code_buffer, "{d}", .{@as(std.http.Status, result)}),
                         ": ",
                         @tagName(result),
                         "\n",
@@ -560,10 +559,10 @@ const WSHandler = struct {
                 else => unreachable,
             }
         } else |err| { // TODO there are no stack traces and must be captured a in the function above
-            const text = try std.fmt.allocPrint(common.allocator, "500: Internal Server Error\n{s}\n{} at\n{?}", .{
+            const text = try common.allocator.print("500: Internal Server Error\n{s}\n{} at\n{?}", .{
                 command_echo,
                 err,
-                if (setting_vars.stackTraces) @errorReturnTrace() else &common.null_trace,
+                if (setting_vars.stack_traces) @errorReturnTrace() else &common.null_trace,
             });
             defer common.allocator.free(text);
             try self.conn.writeText(text);
@@ -572,11 +571,11 @@ const WSHandler = struct {
 
     pub fn clientMessage(self: *@This(), message: String) !void {
         self.clientMessageImpl(message) catch |err| {
-            DeshaderLog.err("Error while handling websocket command: {any}", .{err});
-            DeshaderLog.debug("Message: {any}", .{message});
-            const err_mess = std.fmt.allocPrint(common.allocator, "Error: {any}\n", .{err}) catch "";
+            common.log.err("Error while handling websocket command: {any}", .{err});
+            common.log.debug("Message: {any}", .{message});
+            const err_mess = common.allocator.print("Error: {any}\n", .{err}) catch "";
             defer if (err_mess.len > 0) common.allocator.free(err_mess);
-            self.conn.writeText(err_mess) catch |er| DeshaderLog.err("Error while writing error: {any}", .{er});
+            self.conn.writeText(err_mess) catch |er| common.log.err("Error while writing error: {any}", .{er});
             return err;
         };
     }
@@ -608,15 +607,15 @@ const WSHandler = struct {
         if (commands.all_map.get(command_name)) |target_command| {
             try target_command.dispatch(self, .{ .command_name = request, .query = query_d, .body = body }, handleInner);
         } else {
-            DeshaderLog.warn("Command not found: {s}", .{command_name});
+            common.log.warn("Command not found: {s}", .{command_name});
             try self.conn.writeText("404: Command not found\n");
             return;
         }
     }
 
     pub fn clientClose(self: *@This(), _: []u8) !void {
-        if (self.context.ws.items.len <= 1 and setting_vars.unpauseAfterDisconnect) {
-            DeshaderLog.info("Unpausing shaders, because the last websocket connection was closed", .{});
+        if (self.context.ws.items.len <= 1 and setting_vars.unpause_after_disconnect) {
+            common.log.info("Unpausing shaders, because the last websocket connection was closed", .{});
             self.context.do_resume = true;
         }
     }
@@ -635,20 +634,20 @@ fn stringToBool(val: ?String) bool {
     return val != null and (std.ascii.eqlIgnoreCase(val.?, "true") or (val.?.len == 1 and val.?[0] == '1'));
 }
 
-fn getInnerType(t: type) struct { type: type, isOptional: bool } {
+fn getInnerType(t: type) struct { Type: type, is_optional: bool } {
     return switch (@typeInfo(t)) {
-        .optional => |opt| .{ .type = opt.child, .isOptional = true },
-        else => .{ .type = t, .isOptional = false },
+        .optional => |opt| .{ .Type = opt.child, .is_optional = true },
+        else => .{ .Type = t, .is_optional = false },
     };
 }
 
 pub const Event = union(enum) {
+    @"error",
     // zlinter-disable field_naming - these are named after the DAP spec
     breakpoint: dap.BreakpointEvent,
-    connected,
     close,
+    connected,
     end,
-    @"error",
     invalidated: dap.InvalidatedEvent,
     message: String,
     output,
@@ -675,7 +674,7 @@ pub const Event = union(enum) {
 pub fn sendEvent(self: *@This(), event: Event) !void {
     const string = try std.json.Stringify.valueAlloc(common.allocator, event, json_options);
     defer common.allocator.free(string);
-    var to_remove = std.ArrayListUnmanaged(usize).empty;
+    var to_remove = std.ArrayList(usize).empty;
     defer to_remove.deinit(common.allocator);
     var i: usize = self.ws.items.len;
     while (i > 0) {
@@ -688,7 +687,7 @@ pub fn sendEvent(self: *@This(), event: Event) !void {
         });
         defer common.allocator.free(content);
         const ws = self.ws.items[i];
-        DeshaderLog.debug("Command Event {s}: {s}", .{ @tagName(event), string });
+        common.log.debug("Command Event {s}: {s}", .{ @tagName(event), string });
         ws.writeText(content) catch |err| {
             if (err == error.NotOpenForWriting) {
                 _ = self.ws.orderedRemove(i);
@@ -732,7 +731,7 @@ pub fn eventBreak(self: *@This(), event: Event, meantime: anytype) !void {
         };
         break;
     }
-    DeshaderLog.debug("Resuming after event {s}", .{@tagName(event)});
+    common.log.debug("Resuming after event {s}", .{@tagName(event)});
     self.do_resume = false;
     self.paused = false;
 }
@@ -753,37 +752,37 @@ pub fn hasClient(self: @This()) bool {
 fn parseValue(T: type, value: ?String, allocator: std.mem.Allocator) !T {
     const inner = getInnerType(T);
     if (value) |v| {
-        return switch (@typeInfo(inner.type)) {
+        return switch (@typeInfo(inner.Type)) {
             .bool => std.ascii.eqlIgnoreCase(v, "true") or
                 std.ascii.eqlIgnoreCase(v, "on") or
                 std.mem.eql(u8, v, "1"),
 
-            .float => std.fmt.parseFloat(inner.type, v),
+            .float => std.fmt.parseFloat(inner.Type, v),
 
-            .int => try std.fmt.parseInt(inner.type, v, 0),
+            .int => try std.fmt.parseInt(inner.Type, v, 0),
 
             .array, .pointer => {
-                if (logParsing) {
-                    DeshaderLog.debug("Parsing array/pointer {x}: {s}", .{ @intFromPtr(v.ptr), v });
+                if (log_parsing) {
+                    common.log.debug("Parsing array/pointer {x}: {s}", .{ @intFromPtr(v.ptr), v });
                 }
-                if (std.meta.Child(inner.type) == u8) {
+                if (std.meta.Child(inner.Type) == u8) {
                     // Probably string
                     return v;
                 } else {
-                    return try std.json.parseFromSliceLeaky(inner.type, allocator, v, .{});
+                    return try std.json.parseFromSliceLeaky(inner.Type, allocator, v, .{});
                 }
             },
-            .@"enum" => if (std.meta.stringToEnum(inner.type, v)) |e| e else return error.InvalidEnumValue,
+            .@"enum" => if (std.meta.stringToEnum(inner.Type, v)) |e| e else return error.InvalidEnumValue,
 
             // JSON
-            .@"struct" => try std.json.parseFromSliceLeaky(inner.type, allocator, v, .{ .ignore_unknown_fields = true }),
-            else => @compileError("Unsupported type for command parameter " ++ @typeName(inner.type)),
+            .@"struct" => try std.json.parseFromSliceLeaky(inner.Type, allocator, v, .{ .ignore_unknown_fields = true }),
+            else => @compileError("Unsupported type for command parameter " ++ @typeName(inner.Type)),
         };
     } else {
-        if (inner.isOptional) {
+        if (inner.is_optional) {
             return null;
         } else {
-            DeshaderLog.err("Missing parameter of type {}", .{T});
+            common.log.err("Missing parameter of type {}", .{T});
             return error.ParameterMissing;
         }
     }
@@ -796,28 +795,28 @@ fn Result(T: type) type {
     };
 }
 
-fn parseArgs(comptime R: type, args: ?ArgumentsMap) !Result(R) {
+fn parseArgs(R: type, args: ?ArgumentsMap) !Result(R) {
     var arena = std.heap.ArenaAllocator.init(common.allocator);
     const result_type = getInnerType(R);
     if (args) |sure_args| {
         // zlinter-disable-next-line no_unsafe_undefined - will be filled in the inline for loop
-        var result_payload: result_type.type = undefined;
+        var result_payload: result_type.Type = undefined;
         if (sure_args.count() == 0) {
-            if (result_type.isOptional) {
+            if (result_type.is_optional) {
                 return null;
             } else {
                 return error.WrongParameters;
             }
         }
-        const fields_info = @typeInfo(result_type.type).@"struct";
+        const fields_info = @typeInfo(result_type.Type).@"struct";
         inline for (fields_info.field_names, fields_info.field_types) |field_name, field_type| {
-            if (logParsing) {
-                DeshaderLog.debug("Parsing field: {s}", .{field_name});
+            if (log_parsing) {
+                common.log.debug("Parsing field: {s}", .{field_name});
             }
             @field(result_payload, field_name) = try parseValue(field_type, sure_args.get(field_name), arena.allocator());
         }
         return .{ .value = result_payload, .arena = arena };
-    } else if (result_type.isOptional) {
+    } else if (result_type.is_optional) {
         return null;
     }
     return error.WrongParameters;
@@ -832,8 +831,8 @@ pub const commands = struct {
     /// Continues to the next breakpoint
     pub fn @"continue"(args: ?ArgumentsMap) !void {
         const in_params = try parseArgs(dap.ContinueArguments, args);
-        const locator = frontend.Running.Locator.parse(in_params.value.threadId);
-        try instruments.Step.@"continue"(try locator.service(), locator.stage());
+        const locator = Frontend.Running.Locator.parse(in_params.value.threadId);
+        try instruments.step.@"continue"(try locator.service(), locator.stage());
 
         instance.?.unPause();
     }
@@ -850,17 +849,17 @@ pub const commands = struct {
     }
 
     pub fn clearDataBreakpoints(_: ?ArgumentsMap) !void {
-        frontend.clearDataBreakpoints();
+        Frontend.clearDataBreakpoints();
     }
 
     pub fn clearBreakpoints(args: ?ArgumentsMap) !void {
         if (args) |sure_args| {
             if (sure_args.get("path")) |path| {
-                if (try frontend.ServiceLocator.parse(path)) |context| {
+                if (try Frontend.ServiceLocator.parse(path)) |context| {
                     if (context.resource) |r| {
                         context.service.clearBreakpoints(r) catch |err| {
                             return switch (err) {
-                                storage.Error.InvalidPath => frontend.ResourceLocator.Error.Protected, // Convert error to a more specific one
+                                storage.Error.InvalidPath => Frontend.ResourceLocator.Error.Protected, // Convert error to a more specific one
                                 else => err,
                             };
                         };
@@ -890,12 +889,12 @@ pub const commands = struct {
     pub fn clients() ![]const String {
         const c = try common.allocator.alloc(String, instance.?.ws.items.len);
         for (instance.?.ws.items, 0..) |ws, i| {
-            c[i] = try std.fmt.allocPrint(common.allocator, "{}", .{ws.address});
+            c[i] = try common.allocator.print("{}", .{ws.address});
         }
         return c;
     }
 
-    fn getUnsentBreakpoints(s: *const frontend, breakpoints_to_send: *std.ArrayListUnmanaged(dap.Breakpoint)) !void {
+    fn getUnsentBreakpoints(s: *const Frontend, breakpoints_to_send: *std.ArrayList(dap.Breakpoint)) !void {
         for (s.dirty_breakpoints.items) |bp| {
             if (s.Shaders.all.get(bp[0])) |stage| {
                 if (stage.parts.items.len > bp[1]) {
@@ -916,8 +915,8 @@ pub const commands = struct {
     }
 
     pub fn debug(_: ?ArgumentsMap) !String {
-        var breakpoints_to_send = std.ArrayListUnmanaged(dap.Breakpoint).empty;
-        for (frontend.allServices()) |s| {
+        var breakpoints_to_send = std.ArrayList(dap.Breakpoint).empty;
+        for (Frontend.allServices()) |s| {
             // TODO select service for debugging
             s.user_action = true;
             s.debugging = true;
@@ -934,7 +933,7 @@ pub const commands = struct {
     }
 
     pub fn noDebug() !void {
-        for (frontend.allServices()) |s| {
+        for (Frontend.allServices()) |s| {
             s.debugging = false;
             s.user_action = false;
             s.revert_requested = true;
@@ -951,7 +950,7 @@ pub const commands = struct {
     }
 
     fn getPossibleBreakpointsAlloc(positions: []const analyzer.lsp.Position, params: dap.BreakpointLocationArguments) ![]dap.BreakpointLocation {
-        var result = std.ArrayListUnmanaged(dap.BreakpointLocation).empty;
+        var result = std.ArrayList(dap.BreakpointLocation).empty;
         // for (ranges) |range| {
         //     if (range.start.line < params.line) {
         //         continue;
@@ -994,17 +993,17 @@ pub const commands = struct {
 
     pub fn pause(args: ?ArgumentsMap) !void {
         const in_params = try parseArgs(dap.PauseArguments, args);
-        const running = frontend.Running.Locator.parse(in_params.value.threadId);
-        try instruments.Step.pause(try running.service(), running.stage());
+        const running = Frontend.Running.Locator.parse(in_params.value.threadId);
+        try instruments.step.pause(try running.service(), running.stage());
 
         instance.?.unPause();
     }
 
     pub fn threadMode(args: ?ArgumentsMap) !void {
         const in_params = try parseArgs(struct { single: bool }, args);
-        if (frontend.single_thread_mode != in_params.value.single) {
-            frontend.single_thread_mode = in_params.value.single;
-            for (frontend.allServices()) |s| {
+        if (Frontend.single_thread_mode != in_params.value.single) {
+            Frontend.single_thread_mode = in_params.value.single;
+            for (Frontend.allServices()) |s| {
                 s.invalidate();
             }
         }
@@ -1015,18 +1014,18 @@ pub const commands = struct {
         const in_params = try parseArgs(dap.BreakpointLocationArguments, args);
         // bounded by source, lines and cols in params
         const positions: []const analyzer.lsp.Position = blk: {
-            if (try frontend.ServiceLocator.parse(in_params.value.path)) |context| {
+            if (try Frontend.ServiceLocator.parse(in_params.value.path)) |context| {
                 if (context.resource) |r| {
                     switch (r) {
                         .programs => |locator| {
-                            const shader = try context.service.Programs.getNestedByLocator(locator.name, locator.nested.name);
+                            const shader = try context.service.Programs.get_nested_by_locator(locator.name, locator.nested.name);
                             break :blk (try shader.possibleSteps()).items(.pos);
                         },
                         .sources => |locator| {
                             const shader = try context.service.Shaders.getStoredByLocator(locator.name);
                             break :blk (try shader.*.possibleSteps()).items(.pos);
                         },
-                        else => return frontend.ResourceLocator.Error.Protected,
+                        else => return Frontend.ResourceLocator.Error.Protected,
                     }
                 } else return storage.Error.InvalidPath;
             } else return storage.Error.InvalidPath;
@@ -1046,8 +1045,8 @@ pub const commands = struct {
     /// Go to next program step. Enables program stepping when needed.
     pub fn next(args: ?ArgumentsMap) !void {
         const in_params = try parseArgs(dap.NextArguments, args);
-        const locator = frontend.Running.Locator.parse(in_params.value.threadId);
-        try instruments.Step.advanceStepping(try locator.service(), locator.stage(), false);
+        const locator = Frontend.Running.Locator.parse(in_params.value.threadId);
+        try instruments.step.advanceStepping(try locator.service(), locator.stage(), false);
         instance.?.unPause();
     }
 
@@ -1057,9 +1056,9 @@ pub const commands = struct {
 
     /// Revert all instrumentation state and restart debugging
     pub fn restart(_: ?ArgumentsMap) !void {
-        for (frontend.allServices()) |s| {
+        for (Frontend.allServices()) |s| {
             if (s.debugging) {
-                DeshaderLog.info("Restarting debugging for {s}", .{s.name});
+                common.log.info("Restarting debugging for {s}", .{s.name});
                 s.revert_requested = true;
                 s.debugging = true;
             }
@@ -1071,12 +1070,12 @@ pub const commands = struct {
     pub fn scopes(_: ?ArgumentsMap) !String {
         return common.allocator.dupe(u8, "[]"); //TODO
         //const in_params = try parseArgs(dap.ScopesArguments, args);
-        //const locator = frontend.Running.Locator.parse(in_params.value.shader);
+        //const locator = Frontend.Running.Locator.parse(in_params.value.shader);
         //const service = try locator.service();
         //const stage = service.Shaders.all.get(locator.stage()).?;
         //const program = stage.program.?;
-        //const p_state = &(program.state orelse return frontend.Error.NoInstrumentation);
-        //const controls = instruments.Variables.controls(&p_state.channels) orelse return frontend.Error.NoInstrumentation;
+        //const p_state = &(program.state orelse return Frontend.Error.NoInstrumentation);
+        //const controls = instruments.variables.controls(&p_state.channels) orelse return Frontend.Error.NoInstrumentation;
         //const parts = in_params.value.frameId.parts();
         //if (try controls.setDump(.{ .id = @intCast(parts.first), .counter = @intCast(parts.second) }))
         //    program.state.?.dirty = true;
@@ -1088,7 +1087,7 @@ pub const commands = struct {
         //
         //return std.json.Stringify.valueAlloc(
         //    common.allocator,
-        //    try instruments.Variables.scopes(&p_state.channels, common.allocator, in_params.value.frameId),
+        //    try instruments.variables.scopes(&p_state.channels, common.allocator, in_params.value.frameId),
         //    json_options,
         //);
     }
@@ -1103,7 +1102,7 @@ pub const commands = struct {
             .line = in_params.value.line,
             .column = in_params.value.column,
         };
-        const context = try frontend.ServiceLocator.parse(in_params.value.path) orelse return error.InvalidPath;
+        const context = try Frontend.ServiceLocator.parse(in_params.value.path) orelse return error.InvalidPath;
         const s = context.service;
         const r = context.resource orelse return error.InvalidPath;
         const result = try s.addBreakpointAlloc(r, new, common.allocator);
@@ -1114,17 +1113,17 @@ pub const commands = struct {
 
     pub fn selectThread(args: ?ArgumentsMap) !void {
         const in_params = try parseArgs(struct { shader: usize, thread: []usize, group: ?[]usize }, args);
-        try frontend.selectThread(in_params.value.shader, in_params.value.thread, in_params.value.group);
+        try Frontend.selectThread(in_params.value.shader, in_params.value.thread, in_params.value.group);
     }
 
     pub fn setBreakpoints(args: ?ArgumentsMap) !String {
         const in_params = try parseArgs(dap.SetBreakpointsArguments, args);
         defer in_params.arena.deinit();
-        const context = try frontend.ServiceLocator.parse(in_params.value.path) orelse return error.InvalidPath;
+        const context = try Frontend.ServiceLocator.parse(in_params.value.path) orelse return error.InvalidPath;
         const s = context.service;
         const r = context.resource orelse return error.InvalidPath;
 
-        var result = std.ArrayListUnmanaged(dap.Breakpoint).empty;
+        var result = std.ArrayList(dap.Breakpoint).empty;
         defer {
             for (result.items) |bp| {
                 common.allocator.free(bp.path);
@@ -1181,7 +1180,7 @@ pub const commands = struct {
 
     pub fn setDataBreakpoint(args: ?ArgumentsMap) !String {
         const in_params = try parseArgs(dap.DataBreakpoint, args);
-        const response_b = try frontend.setDataBreakpoint(in_params.value);
+        const response_b = try Frontend.setDataBreakpoint(in_params.value);
         return std.json.Stringify.valueAlloc(common.allocator, response_b, json_options);
     }
 
@@ -1200,7 +1199,7 @@ pub const commands = struct {
     pub fn stackTrace(args: ?ArgumentsMap) !String {
         // Get program and shader ref
         const in_params = try parseArgs(dap.StackTraceArguments, args);
-        const trace = try instruments.StackTrace.stackTrace(common.allocator, in_params.value);
+        const trace = try instruments.stack_trace.stackTrace(common.allocator, in_params.value);
         if (instance.?.paused and trace.totalFrames == null) {
             instance.?.unPause(); // don't worry, it will pause again at the same location.
         }
@@ -1215,8 +1214,8 @@ pub const commands = struct {
 
     pub fn stepBack(args: ?ArgumentsMap) !void {
         const in_params = try parseArgs(dap.StepBackArguments, args);
-        const locator = frontend.Running.Locator.parse(in_params.value.threadId);
-        try instruments.Step.advanceStepping(try locator.service(), locator.stage(), true);
+        const locator = Frontend.Running.Locator.parse(in_params.value.threadId);
+        try instruments.step.advanceStepping(try locator.service(), locator.stage(), true);
         instance.?.unPause();
     }
 
@@ -1233,16 +1232,16 @@ pub const commands = struct {
     // TODO convert to a meta file
     /// The full state of the debugger
     pub fn state() !String {
-        var breakpoints_to_send = std.ArrayListUnmanaged(dap.Breakpoint).empty;
+        var breakpoints_to_send = std.ArrayList(dap.Breakpoint).empty;
         defer {
             for (breakpoints_to_send.items) |bp| {
                 common.allocator.free(bp.path);
             }
             breakpoints_to_send.deinit(common.allocator);
         }
-        var running_to_send = std.ArrayListUnmanaged(frontend.Running).empty;
+        var running_to_send = std.ArrayList(Frontend.Running).empty;
         var debugging = false;
-        for (frontend.allServices()) |s| {
+        for (Frontend.allServices()) |s| {
             try getUnsentBreakpoints(s, &breakpoints_to_send);
             try s.runningShaders(common.allocator, &running_to_send);
             if (s.debugging) debugging = true;
@@ -1253,7 +1252,7 @@ pub const commands = struct {
             }
             running_to_send.deinit(common.allocator);
         }
-        var result = std.ArrayListUnmanaged(u8).empty;
+        var result = std.ArrayList(u8).empty;
         var result_writer: std.Io.Writer.Allocating = .fromArrayList(common.allocator, &result);
         const w = &result_writer.writer;
         // Must be called instead of stringifyAlloc which would corrupt the stack (because of the array-lists being on stack)
@@ -1262,7 +1261,7 @@ pub const commands = struct {
             .debugging = debugging,
             .paused = instance.?.paused,
             .runningShaders = running_to_send.items,
-            .singletThreadMode = frontend.single_thread_mode,
+            .singletThreadMode = Frontend.single_thread_mode,
         }, json_options, w);
         return result.toOwnedSlice(common.allocator);
     }
@@ -1273,8 +1272,8 @@ pub const commands = struct {
     }
 
     pub fn runningShaders() !String {
-        var threads_list = std.ArrayListUnmanaged(frontend.Running).empty;
-        for (frontend.allServices()) |s| {
+        var threads_list = std.ArrayList(Frontend.Running).empty;
+        for (Frontend.allServices()) |s| {
             try s.runningShaders(common.allocator, &threads_list);
         }
         defer {
@@ -1288,8 +1287,8 @@ pub const commands = struct {
 
     pub fn variables(args: ?ArgumentsMap) !String {
         const in_params = try parseArgs(dap.VariablesArguments, args);
-        const locator = frontend.Running.Locator.parse(in_params.value.shader);
-        const v = try instruments.Variables.variables(common.allocator, locator, in_params.value.variablesReference);
+        const locator = Frontend.Running.Locator.parse(in_params.value.shader);
+        const v = try instruments.variables.variables(common.allocator, locator, in_params.value.variablesReference);
         defer for (v) |variable| {
             common.allocator.free(variable.type.?);
         };
@@ -1313,7 +1312,7 @@ pub const commands = struct {
     pub fn list(args: ?ArgumentsMap) !String {
         const in_params = try parseArgs(ListArgs, args);
 
-        if (try frontend.ServiceLocator.parse(in_params.value.path)) |context| {
+        if (try Frontend.ServiceLocator.parse(in_params.value.path)) |context| {
             if (context.resource) |res| {
                 const lines = try switch (res) {
                     .programs => |locator| context.service.Programs.list(
@@ -1346,19 +1345,19 @@ pub const commands = struct {
                 return try common.joinInnerZ(common.allocator, "\n", lines);
             } else { // listing files for this service
                 // TODO recursive
-                const basic_virtual = frontend.ResourceLocator.programs_path ++ "/\n" ++
-                    frontend.ResourceLocator.sources_path ++ "/\n" ++
-                    frontend.ResourceLocator.capabilities_path ++ ".md\n"; // Only the "human-readable" MD version of the capabilities file
+                const basic_virtual = Frontend.ResourceLocator.programs_path ++ "/\n" ++
+                    Frontend.ResourceLocator.sources_path ++ "/\n" ++
+                    Frontend.ResourceLocator.capabilities_path ++ ".md\n"; // Only the "human-readable" MD version of the capabilities file
 
                 return common.allocator.dupe(u8, if (in_params.value.meta) |m| if (m) basic_virtual ++
-                    frontend.ResourceLocator.capabilities_path ++ ".json\n" // also the JSON version of the capabilities file
+                    Frontend.ResourceLocator.capabilities_path ++ ".json\n" // also the JSON version of the capabilities file
                 else basic_virtual else basic_virtual);
             }
         } else {
-            frontend.lockServices();
-            var it = frontend.serviceNames();
-            const c = frontend.servicesCount();
-            var result = std.ArrayListUnmanaged(u8).empty;
+            Frontend.lockServices();
+            var it = Frontend.serviceNames();
+            const c = Frontend.servicesCount();
+            var result = std.ArrayList(u8).empty;
             var i: usize = 0;
             while (it.next()) |n| {
                 try result.appendSlice(common.allocator, n.*);
@@ -1368,32 +1367,32 @@ pub const commands = struct {
                 }
                 i += 1;
             }
-            frontend.unlockServices();
+            Frontend.unlockServices();
             return result.toOwnedSlice(common.allocator);
         }
     }
 
     pub fn mkdir(args: ?ArgumentsMap) !void {
         const in_params = try parseArgs(struct { path: String }, args);
-        const locator = try frontend.ServiceLocator.parse(in_params.value.path) orelse return frontend.ResourceLocator.Error.Protected;
-        switch (locator.resource orelse return frontend.ResourceLocator.Error.Protected) {
+        const locator = try Frontend.ServiceLocator.parse(in_params.value.path) orelse return Frontend.ResourceLocator.Error.Protected;
+        switch (locator.resource orelse return Frontend.ResourceLocator.Error.Protected) {
             .programs => |p| {
                 if (!p.nested.isRoot()) { // Nested should be "root" >= no nested
                     return storage.Error.InvalidPath;
                 }
-                _ = try locator.service.Programs.mkdir(p.name.taggedOrNull() orelse return frontend.ResourceLocator.Error.Protected);
+                _ = try locator.service.Programs.mkdir(p.name.taggedOrNull() orelse return Frontend.ResourceLocator.Error.Protected);
             },
             .sources => |s| {
-                _ = try locator.service.Shaders.mkdir(s.name.taggedOrNull() orelse return frontend.ResourceLocator.Error.Protected);
+                _ = try locator.service.Shaders.mkdir(s.name.taggedOrNull() orelse return Frontend.ResourceLocator.Error.Protected);
             },
-            else => return frontend.ResourceLocator.Error.Protected,
+            else => return Frontend.ResourceLocator.Error.Protected,
         }
     }
 
     pub fn readFile(args: ?ArgumentsMap) !CString {
         const in_params = try parseArgs(struct { path: String }, args);
 
-        if (try frontend.ServiceLocator.parse(in_params.value.path)) |context| {
+        if (try Frontend.ServiceLocator.parse(in_params.value.path)) |context| {
             if (context.resource) |res| {
                 switch (res) {
                     .capabilities => |fmt| return switch (fmt) {
@@ -1402,13 +1401,13 @@ pub const commands = struct {
                                 .md => std.fmt.alt(context.service.support, .formatMd),
                                 .json => std.fmt.alt(context.service.support, .formatJson),
                             };
-                            break :blk try std.fmt.allocPrintSentinel(common.allocator, "{}", .{alt}, 0);
+                            break :blk try common.allocator.printSentinel("{}", .{alt}, 0);
                         },
                     },
                     else => {
                         const shader = try context.service.getSourceByRLocator(res);
                         return if (res.isInstrumented())
-                            try shader.instrumentedSource(context.service) orelse frontend.Error.NoInstrumentation
+                            try shader.instrumentedSource(context.service) orelse Frontend.Error.NoInstrumentation
                         else
                             try common.allocator.dupeSentinel(u8, shader.getSource() orelse "", 0);
                     },
@@ -1422,9 +1421,9 @@ pub const commands = struct {
     pub fn saveVirtual(args: ?ArgumentsMap, content: String) !void {
         const in_params = try parseArgs(WriteArgs, args);
 
-        const locator = try frontend.ServiceLocator.parse(in_params.value.path) orelse return storage.Error.InvalidPath;
+        const locator = try Frontend.ServiceLocator.parse(in_params.value.path) orelse return storage.Error.InvalidPath;
         try locator.service.setSourceByLocator2(
-            locator.resource orelse return frontend.ResourceLocator.Error.Protected,
+            locator.resource orelse return Frontend.ResourceLocator.Error.Protected,
             content,
             .{
                 .compile = in_params.value.compile orelse true,
@@ -1436,9 +1435,9 @@ pub const commands = struct {
     pub fn savePhysical(args: ?ArgumentsMap, content: String) !void {
         const in_params = try parseArgs(WriteArgs, args);
 
-        const locator = try frontend.ServiceLocator.parse(in_params.value.path) orelse return storage.Error.InvalidPath;
+        const locator = try Frontend.ServiceLocator.parse(in_params.value.path) orelse return storage.Error.InvalidPath;
         try locator.service.saveSource(
-            locator.resource orelse return frontend.ResourceLocator.Error.Protected,
+            locator.resource orelse return Frontend.ResourceLocator.Error.Protected,
             content,
             .{
                 .compile = in_params.value.compile orelse true,
@@ -1447,12 +1446,12 @@ pub const commands = struct {
         );
     }
 
-    /// Tries to save physically if `savePhysically` is set to true, otherwise saves virtually
+    /// Tries to save physically if `save_physically` is set to true, otherwise saves virtually
     pub fn save(args: ?ArgumentsMap, content: String) !void {
-        return if (setting_vars.savePhysically)
+        return if (setting_vars.save_physically)
             savePhysical(args, content) catch |err| {
                 if (err != error.NotPhysical)
-                    DeshaderLog.err("Encountered {} when saving to physical storage. Trying to save to virtual storage.", .{err});
+                    common.log.err("Encountered {} when saving to physical storage. Trying to save to virtual storage.", .{err});
 
                 try saveVirtual(args, content);
             }
@@ -1471,21 +1470,21 @@ pub const commands = struct {
         const to_unslash = common.noTrailingSlash(in_params.value.to);
         const basename_only = common.nullishEq(
             String,
-            std.fs.path.dirname(common.noTrailingSlash(in_params.value.from)),
-            std.fs.path.dirname(to_unslash),
+            std.Io.Dir.path.dirname(common.noTrailingSlash(in_params.value.from)),
+            std.Io.Dir.path.dirname(to_unslash),
         );
 
-        const from = try frontend.ServiceLocator.parse(in_params.value.from) orelse return error.InvalidPath;
+        const from = try Frontend.ServiceLocator.parse(in_params.value.from) orelse return error.InvalidPath;
         const from_res = from.resource orelse return error.InvalidPath;
         const from_untagged = basename_only and !from_res.isTagged();
 
         const to = if (from_untagged) blk: {
             var tagged = from;
-            tagged.resource = try tagged.resource.?.toTagged(common.allocator, std.fs.path.basename(to_unslash));
+            tagged.resource = try tagged.resource.?.toTagged(common.allocator, std.Io.Dir.path.basename(to_unslash));
             break :blk tagged;
-        } else try frontend.ServiceLocator.parse(in_params.value.to) orelse return error.InvalidPath;
+        } else try Frontend.ServiceLocator.parse(in_params.value.to) orelse return error.InvalidPath;
         defer if (from_untagged) switch (to.resource.?) {
-            .programs => |p| common.allocator.free(p.fullPath),
+            .programs => |p| common.allocator.free(p.full_path),
             else => {},
         };
 
@@ -1498,17 +1497,17 @@ pub const commands = struct {
         switch (from_res) {
             .sources => |source| {
                 _ = try from.service.Shaders.renameByLocator(source.name, to_res.sources.name.taggedOrNull() orelse
-                    return frontend.ResourceLocator.Error.Protected);
+                    return Frontend.ResourceLocator.Error.Protected);
             },
             .programs => |program| {
-                const p = program.name.file() orelse return frontend.ResourceLocator.Error.Protected;
+                const p = program.name.file() orelse return Frontend.ResourceLocator.Error.Protected;
                 if (program.nested.isRoot()) {
                     _ = try from.service.Programs.renameByLocator(p, to_res.programs.name.taggedOrNull() orelse
-                        return frontend.ResourceLocator.Error.Protected);
+                        return Frontend.ResourceLocator.Error.Protected);
                 } else {
                     if (basename_only) {
-                        const s = try from.service.Programs.getNestedByLocator(p, program.nested.name);
-                        const name = to_res.programs.nested.name.taggedOrNull() orelse return frontend.ResourceLocator.Error.Protected;
+                        const s = try from.service.Programs.get_nested_by_locator(p, program.nested.name);
+                        const name = to_res.programs.nested.name.taggedOrNull() orelse return Frontend.ResourceLocator.Error.Protected;
                         if (s.tag) |t| {
                             try t.rename(name);
                         } else {
@@ -1519,15 +1518,15 @@ pub const commands = struct {
                     }
                 }
             },
-            else => return frontend.ResourceLocator.Error.Protected,
+            else => return Frontend.ResourceLocator.Error.Protected,
         }
-        return std.fmt.allocPrint(common.allocator, "{}", .{to});
+        return common.allocator.print("{}", .{to});
     }
 
     // Remove a tag record of a file or a directory
     pub fn untag(args: ?ArgumentsMap) !void {
         const in_params = try parseArgs(struct { path: String }, args);
-        const locator = try frontend.ServiceLocator.parse(in_params.value.path) orelse return error.InvalidPath;
+        const locator = try Frontend.ServiceLocator.parse(in_params.value.path) orelse return error.InvalidPath;
         try locator.service.untag(locator.resource orelse return error.InvalidPath);
     }
 
@@ -1539,11 +1538,11 @@ pub const commands = struct {
         const in_params = try parseArgs(StatRequest, args);
 
         // TODO: supress the long stack trace when targeting invalid path?
-        const context = try frontend.ServiceLocator.parse(in_params.value.path);
+        const context = try Frontend.ServiceLocator.parse(in_params.value.path);
         const now = common.milliTimestamp();
         // Used for root
         const virtual = storage.StatPayload{
-            .type = @backingInt(storage.FileType.Directory),
+            .type = @backingInt(storage.FileType.directory),
             .accessed = now,
             .created = 0,
             .modified = now,
@@ -1562,10 +1561,10 @@ pub const commands = struct {
     /// ### Arguments (not required)
     /// `path`: String
     pub fn listBreakpoints(args: ?ArgumentsMap) ![]const String {
-        var result = std.array_list.Managed(String).init(common.allocator);
+        var result = std.ArrayList(String).empty;
         if (args) |sure_args| {
             if (sure_args.get("path")) |path| {
-                const context = try frontend.ServiceLocator.parse(path) orelse return error.InvalidPath;
+                const context = try Frontend.ServiceLocator.parse(path) orelse return error.InvalidPath;
                 const s = context.service;
                 const locator = context.resource orelse return error.InvalidPath;
                 const shader = ((try s.getResourcesByLocator(locator)).shader orelse return error.TargetNotFound).source;
@@ -1573,15 +1572,13 @@ pub const commands = struct {
                 const steps_pos = steps.items(.pos);
                 var it = shader.*.breakpoints.keyIterator();
                 while (it.next()) |bp| {
-                    try result.append(
-                        try std.fmt.allocPrint(common.allocator, "{d},{d}", .{ steps_pos[bp.*].line, steps_pos[bp.*].character }),
-                    );
+                    try result.append(common.allocator, try common.allocator.print("{d},{d}", .{ steps_pos[bp.*].line, steps_pos[bp.*].character }));
                 }
-                return result.toOwnedSlice();
+                return result.toOwnedSlice(common.allocator);
             }
         }
         // From all files
-        for (frontend.allServices()) |s| {
+        for (Frontend.allServices()) |s| {
             var it = s.Shaders.all.valueIterator();
             while (it.next()) |stage| {
                 for (stage.*.parts.items) |*part| {
@@ -1589,12 +1586,12 @@ pub const commands = struct {
                     const steps = try part.possibleSteps();
                     while (it2.next()) |bp| {
                         const pos = steps.items(.pos)[bp.*];
-                        try result.append(try std.fmt.allocPrint(common.allocator, "{d},{d}", .{ pos.line, pos.character }));
+                        try result.append(common.allocator, try common.allocator.print("{d},{d}", .{ pos.line, pos.character }));
                     }
                 }
             }
         }
-        return result.toOwnedSlice();
+        return result.toOwnedSlice(common.allocator);
     }
 
     var help_out: [
@@ -1631,7 +1628,7 @@ pub const commands = struct {
             return values;
         }
         var iter = args.?.keyIterator();
-        var results = std.ArrayListUnmanaged(String).empty;
+        var results = std.ArrayList(String).empty;
         // For each setting name in the request
         while (iter.next()) |key| {
             const value = args.?.get(key.*);
@@ -1639,8 +1636,8 @@ pub const commands = struct {
             try struct {
                 fn setBool(comptime name: String, target_val: ?String) void {
                     const b_val = stringToBool(target_val);
-                    if (std.mem.eql(u8, name, "forceSupport")) {
-                        for (frontend.allServices()) |s| {
+                    if (std.mem.eql(u8, name, "force_support")) {
+                        for (Frontend.allServices()) |s| {
                             s.setForceSupport(b_val);
                         }
                     }
@@ -1651,23 +1648,36 @@ pub const commands = struct {
                     @field(setting_vars, name) = try std.fmt.parseInt(T, target_val orelse "", 0);
                 }
 
+                fn settingNameMatches(comptime decl: String, name: String) bool {
+                    var i: usize = 0;
+                    var j: usize = 0;
+                    while (true) {
+                        while (i < decl.len and decl[i] == '_') i += 1;
+                        while (j < name.len and name[j] == '_') j += 1;
+                        if (i == decl.len or j == name.len) return i == decl.len and j == name.len;
+                        if (std.ascii.toLower(decl[i]) != std.ascii.toLower(name[j])) return false;
+                        i += 1;
+                        j += 1;
+                    }
+                }
+
                 fn setAny(name: String, target_val: ?String) !void {
                     // switch on setting name
                     inline for (settings_decls) |decl| {
-                        if (std.ascii.eqlIgnoreCase(decl, name)) {
+                        if (settingNameMatches(decl, name)) {
                             const field = @field(setting_vars, decl);
                             switch (@TypeOf(field)) {
                                 bool => return setBool(decl, target_val),
                                 u16 => return setInt(decl.name, u16, target_val),
-                                else => |t| DeshaderLog.err("Unknown setting datatype: {}", .{t}),
+                                else => |t| common.log.err("Unknown setting datatype: {}", .{t}),
                             }
                         }
                     }
-                    DeshaderLog.err("Unknown setting name: {s}", .{name});
+                    common.log.err("Unknown setting name: {s}", .{name});
                     return error.UnknownSettingName;
                 }
             }.setAny(key.*, value);
-            try results.append(common.allocator, try std.fmt.allocPrint(common.allocator, "{s} = {?s}", .{ key.*, value }));
+            try results.append(common.allocator, try common.allocator.print("{s} = {?s}", .{ key.*, value }));
         }
         return results.toOwnedSlice(common.allocator);
     }
@@ -1681,16 +1691,16 @@ pub const commands = struct {
         var command_array: [decls.len]struct { String, Command } = undefined;
         for (decls, 0..) |function, i| {
             const command = @field(commands, function);
-            const return_type = @typeInfo(@TypeOf(command)).@"fn".return_type.?;
-            const error_union = @typeInfo(return_type).error_union;
+            const ReturnTypeInfo = @typeInfo(@TypeOf(command)).@"fn".return_type.?;
+            const error_union = @typeInfo(ReturnTypeInfo).error_union;
             command_array[i] = .{ function, Command{
                 .return_type = switch (error_union.payload) {
-                    void => Command.ReturnType.Void,
-                    String => Command.ReturnType.String,
-                    CString => Command.ReturnType.CString,
-                    []const String => Command.ReturnType.StringArray,
-                    []const CString => Command.ReturnType.CStringArray,
-                    std.http.Status => Command.ReturnType.StatusCode,
+                    void => Command.ReturnType.none,
+                    String => Command.ReturnType.string,
+                    CString => Command.ReturnType.c_string,
+                    []const String => Command.ReturnType.string_array,
+                    []const CString => Command.ReturnType.c_string_array,
+                    std.http.Status => Command.ReturnType.status_code,
                     else => @compileError("Command " ++ function ++
                         " has invalid return type. Only void, string, string array, string set, and http status code are available."),
                 },
@@ -1704,6 +1714,7 @@ pub const commands = struct {
     };
 };
 const free_funcs = struct {
+    // zlinter-disable no_unused
     fn stringArray(result: anyerror![]const String) void {
         const r = result catch return;
         for (r) |line| {

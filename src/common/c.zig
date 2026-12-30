@@ -1,5 +1,5 @@
-const builtin = @import("builtin");
 const std = @import("std");
+const builtin = @import("builtin");
 const c_sys = @import("c_sys");
 
 const ZString = [:0]const u8;

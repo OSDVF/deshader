@@ -7,25 +7,25 @@
 // MIT + No Capture License (MITNC-1.1). See LICENSE.md for details.
 
 const std = @import("std");
-const builtin = @import("builtin");
-const build_options = @import("options");
 const args = @import("args");
+const builtin = @import("builtin");
+const common = @import("common");
+const build_options = @import("options");
 const analysis = @import("analysis.zig");
 const gui = @import("gui.zig");
-const common = @import("common");
 
-const path = std.fs.path;
+const path = std.Io.Dir.path;
 const String = []const u8;
 const c = @import("c_launcher");
 
 const log = std.log.scoped(.Launcher);
-const OriginalLibDir: ?String = switch (builtin.os.tag) {
+const original_lib_dir: ?String = switch (builtin.os.tag) {
     .macos => null,
     .linux => "/usr/lib",
     .windows => "C:\\Windows\\System32",
     else => @compileError("Unsupported OS"),
 };
-const DefaultDllNames = .{ "opengl32.dll", "vulkan-1.dll" };
+const default_dll_names = .{ "opengl32.dll", "vulkan-1.dll" };
 const DynLib = if (builtin.os.tag == .windows) common.WinDynLib else std.DynLib;
 /// zlinter-disable-next-line no_unsafe_undefined - initialized in `findDeshader()`
 var deshader_lib: DynLib = undefined;
@@ -55,7 +55,7 @@ pub fn main(init: std.process.Init) !u8 {
     try common.env.appendList(common.env_prefix ++ "IGNORE_PROCESS", this_path);
 
     // Start editor process if this is the forked launcher process (dedicated for editor)
-    if (common.env.get(gui.DESHADER_GUI_URL)) |url| {
+    if (common.env.get(gui.deshader_gui_url)) |url| {
         try gui.guiProcess(url, "Deshader Editor");
         return 0;
     }
@@ -132,13 +132,13 @@ pub fn main(init: std.process.Init) !u8 {
             const d = try findDeshader();
             defer common.allocator.free(d);
             defer deshader_lib.close();
-            const deshaderVersion = deshader_lib.lookup(*const fn (?*[*:0]const u8) callconv(.c) void, "deshaderVersion") orelse {
+            const deshader_version = deshader_lib.lookup(*const fn (?*[*:0]const u8) callconv(.c) void, "deshaderVersion") orelse {
                 log.err("Could not find deshaderVersion symbol in the Deshader Library.", .{});
                 return 2;
             };
-            // zlinter-disable-next-line no_unsafe_undefined deshaderVersion assigns version through the pointer before use.
+            // zlinter-disable-next-line no_unsafe_undefined deshader_version assigns version through the pointer before use.
             var version: [*:0]const u8 = undefined;
-            deshaderVersion(&version);
+            deshader_version(&version);
             var stdout_buf: [256]u8 = undefined;
             var stdout_writer = std.Io.File.stdout().writer(common.io, &stdout_buf);
             try stdout_writer.interface.print("{s}\n", .{version});
@@ -152,28 +152,28 @@ pub fn main(init: std.process.Init) !u8 {
 
         // Editor GUI
         var editor_presentation: enum {
-            Hidden,
-            Shown,
-            Server,
-        } = .Shown;
+            hidden,
+            server,
+            shown,
+        } = .shown;
         if (cli_args.options.background) {
-            editor_presentation = .Server;
+            editor_presentation = .server;
         } else if (cli_args.options.hidden) {
-            editor_presentation = .Hidden;
+            editor_presentation = .hidden;
         } else if (gui_env) |g| {
             if (std.ascii.eqlIgnoreCase(g, "bg")) {
-                editor_presentation = .Server;
+                editor_presentation = .server;
             } else if (std.ascii.eqlIgnoreCase(g, "hidden")) {
-                editor_presentation = .Hidden;
+                editor_presentation = .hidden;
             }
         }
-        if (editor_presentation != .Shown) {
+        if (editor_presentation != .shown) {
             try gui.serverStart(cli_args.options.port.?, .{
                 .commands_url = cli_args.options.commands,
                 .lsp_host = cli_args.options.lsp,
             });
         }
-        if ((cli_args.options.editor and editor_presentation == .Shown) or explicit_gui) {
+        if ((cli_args.options.editor and editor_presentation == .shown) or explicit_gui) {
             try gui.editorShow(cli_args.options.port.?, .{
                 .commands_host = cli_args.options.commands,
                 .lsp_host = cli_args.options.lsp,
@@ -186,7 +186,7 @@ pub fn main(init: std.process.Init) !u8 {
                 log.err("Could not parse LSP URL: {s} ({}), using default {s}", .{ lsp, e, common.default_lsp_url });
                 break :fallback std.Uri{ .port = common.default_lsp_port_n, .scheme = "ws" };
             };
-            const h = if (uri.host) |ho| try std.fmt.allocPrint(common.allocator, "{}", .{std.fmt.alt(ho, .formatRaw)}) else null;
+            const h = if (uri.host) |ho| try common.allocator.print("{}", .{std.fmt.alt(ho, .formatRaw)}) else null;
             defer if (h) |ho| common.allocator.free(ho);
             const p = uri.port orelse common.default_lsp_port_n;
             if (try common.isPortFree(h, p)) {
@@ -216,7 +216,7 @@ pub fn main(init: std.process.Init) !u8 {
 
             if (cli_args.options.whitelist) {
                 // Whitelist only the target process
-                const process_name = std.fs.path.basename(cli_args.positionals[0]);
+                const process_name = std.Io.Dir.path.basename(cli_args.positionals[0]);
                 try common.env.appendList(common.env_prefix ++ "PROCESS", process_name);
                 log.debug("Setting DESHADER_PROCESS to {?s}", .{common.env.get(common.env_prefix ++ "PROCESS")});
             }
@@ -243,12 +243,12 @@ pub fn main(init: std.process.Init) !u8 {
                 },
                 .linux => resolve: {
                     if (c.dlinfo(deshader_lib.inner.handle, c.RTLD_DI_ORIGIN, @ptrCast(deshader_path_buffer)) != 0) {
-                        log.err("Failed to get deshader library path. Error: {?s}", .{common.C.dlerror()});
+                        log.err("Failed to get deshader library path. Error: {?s}", .{common.c_api.dlerror()});
                         return error.DeshaderPathResolutionFailed;
                     }
                     break :resolve try path.join(
                         common.allocator,
-                        &[_]String{ deshader_path_buffer[0..std.mem.indexOfScalar(u8, deshader_path_buffer, 0).?], build_options.deshaderLibName },
+                        &[_]String{ deshader_path_buffer[0..std.mem.findScalar(u8, deshader_path_buffer, 0).?], build_options.deshaderLibName },
                     );
                 },
                 .macos => resolve: {
@@ -295,7 +295,7 @@ pub fn main(init: std.process.Init) !u8 {
                 .expand_arg0 = .no_expand,
             });
 
-            if (specified_libs_dir orelse OriginalLibDir) |dir| {
+            if (specified_libs_dir orelse original_lib_dir) |dir| {
                 common.env.set(common.env_prefix ++ "LIB_ROOT", dir);
                 log.debug("Setting DESHADER_LIB_ROOT to {s}", .{dir});
             }
@@ -330,7 +330,7 @@ pub fn main(init: std.process.Init) !u8 {
                 defer common.allocator.free(local_deshader);
 
                 // DLL replacement: symlink opengl32.dll and vulkan-1.dll to the symlinked Deshader
-                inline for (DefaultDllNames) |lib| {
+                inline for (default_dll_names) |lib| {
                     try symlinkLibToLib(cwd, yes_to_replace, .{
                         .target_path = local_deshader,
                         .symlink_dir = symlink_dir,
@@ -408,7 +408,7 @@ pub fn main(init: std.process.Init) !u8 {
         }
         if (cli_args.options.editor) {
             switch (editor_presentation) {
-                .Server => {
+                .server => {
                     log.info("Joining with editor server thread", .{});
                     if (builtin.os.tag != .windows) {
                         _ = c.signal(c.SIGCHLD, c.SIG_IGN);
@@ -425,7 +425,7 @@ pub fn main(init: std.process.Init) !u8 {
                     }
                     try gui.serverJoin();
                 },
-                .Hidden => {
+                .hidden => {
                     log.info(
                         "Editor is hidden. Runs on {d}. Use 'q' to quit, 'e' to show editor, 'h' for help",
                         .{cli_args.options.port orelse common.default_editor_port_n},
@@ -531,7 +531,7 @@ const SearchPaths = struct {
         self.i += 1;
         switch (self.i - 1) {
             0 => return try common.allocator.dupe(u8, specified_deshader_path orelse return self.nextAlloc()), // DESHADER_LIB as absolute path
-            1 => return try std.fs.path.join(
+            1 => return try std.Io.Dir.path.join(
                 common.allocator,
                 &.{ specified_deshader_path orelse return self.nextAlloc(), build_options.deshaderLibName },
             ), // DESHADER_LIB as directory
@@ -543,7 +543,7 @@ const SearchPaths = struct {
                 }
             },
             // RPATH-like relative path
-            3 => return try std.fs.path.join(common.allocator, &.{ this_dir, build_options.deshaderRelativeRoot, build_options.deshaderLibName }),
+            3 => return try std.Io.Dir.path.join(common.allocator, &.{ this_dir, build_options.deshaderRelativeRoot, build_options.deshaderLibName }),
             4 => return try common.allocator.dupe(u8, build_options.deshaderLibName), // Just the library name
             5 => { // Pick from system directories
                 if (will_show_gui) {
@@ -665,7 +665,7 @@ fn findDeshader() !String {
     return while (try search.nextAlloc()) |lib_path| {
         log.debug("Trying {s}", .{lib_path});
         deshader_lib = dlopenAbsolute(lib_path) catch {
-            log.info("Deshader not found at {s}: {?s}", .{ lib_path, common.C.dlerror() });
+            log.info("Deshader not found at {s}: {?s}", .{ lib_path, common.c_api.dlerror() });
             common.allocator.free(lib_path);
             continue;
         };

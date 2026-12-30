@@ -12,13 +12,13 @@
 //! the implmentation of Instrument Clients for OpenGL backend.
 
 // zlinter-disable require_doc_comments
-pub const Log = @import("instruments/log.zig");
-pub const PivotThread = @import("instruments/pivot_thread.zig");
-pub const PragmaDebug = @import("instruments/pragma_debug.zig");
-pub const StackTrace = @import("instruments/stack_trace.zig");
-pub const Step = @import("instruments/step.zig");
-pub const Variables = @import("instruments/variables.zig");
+pub const log = @import("instruments/log.zig");
+pub const pivot_thread = @import("instruments/pivot_thread.zig");
+pub const pragma_debug = @import("instruments/pragma_debug.zig");
+pub const stack_trace = @import("instruments/stack_trace.zig");
+pub const step = @import("instruments/step.zig");
+pub const variables = @import("instruments/variables.zig");
 
-pub const NormalizeArrays = struct {
+pub const normalize_arrays = struct {
     // TODO should preprocess the code so all array declarations have the dimensions next to the type instead of the variable name
 };

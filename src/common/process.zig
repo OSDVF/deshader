@@ -1,6 +1,6 @@
 const std = @import("std");
 const builtin = @import("builtin");
-const log = @import("log.zig").DeshaderLog;
+const log = @import("log.zig").deshader_log;
 
 const String = []const u8;
 
@@ -58,7 +58,7 @@ pub fn getSelfThreadName(io: std.Io, allocator: std.mem.Allocator) !String {
         if (len == 0) {
             const exe_path = try selfExePath(io, allocator);
             defer allocator.free(exe_path);
-            return allocator.dupe(u8, std.fs.path.basename(exe_path));
+            return allocator.dupe(u8, std.Io.Dir.path.basename(exe_path));
         }
 
         return allocator.dupe(u8, result_buffer[0..len]);
@@ -70,7 +70,7 @@ pub fn getSelfThreadName(io: std.Io, allocator: std.mem.Allocator) !String {
             try std.posix.prctl(std.posix.PR.GET_NAME, .{@intFromPtr(&result_buffer)});
 
         switch (@as(std.c.E, @fromBackingInt(@intCast(err)))) {
-            .SUCCESS => return allocator.dupe(u8, result_buffer[0..(std.mem.indexOfScalar(u8, &result_buffer, 0) orelse 0) :0]),
+            .SUCCESS => return allocator.dupe(u8, result_buffer[0..(std.mem.findScalar(u8, &result_buffer, 0) orelse 0) :0]),
             .RANGE => unreachable,
             else => |e| return std.posix.unexpectedErrno(e),
         }

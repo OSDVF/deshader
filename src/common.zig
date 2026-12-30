@@ -10,31 +10,36 @@ const std = @import("std");
 const builtin = @import("builtin");
 const options = @import("options");
 
+pub const c_api = @import("common/c.zig").c;
+pub const env = @import("common/env.zig");
+pub const EventDispatcher = @import("common/event.zig").EventDispatcher;
 // zlinter-disable require_doc_comment
 // zlinter-disable no_global_vars
 pub const logging = @import("common/log.zig");
-pub const env = @import("common/env.zig");
 pub const process = @import("common/process.zig");
-pub const EventDispatcher = @import("common/event.zig").EventDispatcher;
-pub const Waiter = @import("common/waiter.zig").Waiter;
-pub const C = @import("common/c.zig").c;
 pub const types = @import("common/types.zig");
+pub const Waiter = @import("common/waiter.zig").Waiter;
 
 const c = @import("c_sys");
 
-pub const log = logging.DeshaderLog;
+pub const log = logging.deshader_log;
 
 const String = []const u8;
 const CString = [*:0]const u8;
 const ZString = [:0]const u8;
 
-pub const GPA = std.heap.DebugAllocator(if (options.memory_safety) |frames| .{
+pub const GPA = std.heap.SafeAllocator;
+const gpa_options: std.heap.SafeAllocator.Options = if (options.memory_safety) |frames| .{
     .stack_trace_frames = frames,
 } else .{
-    .safety = false,
-});
+    .stack_trace_frames = 0,
+};
 
-pub var gpa = GPA.init;
+pub fn initGpa() GPA {
+    return .init(std.heap.page_allocator, gpa_options);
+}
+
+pub var gpa = initGpa();
 pub var allocator: std.mem.Allocator = undefined;
 pub var io: std.Io = undefined;
 pub var initialized = false;
@@ -57,7 +62,7 @@ pub const default_ws_url = "ws://127.0.0.1:" ++ default_ws_port;
 pub const default_lsp_url = "ws://127.0.0.1:" ++ default_lsp_port;
 pub const default_http_url = "http://127.0.0.1:" ++ default_http_port;
 
-pub const null_trace = std.builtin.StackTrace{
+pub const null_trace = std.lang.StackTrace{
     .index = 0,
     .instruction_addresses = &.{},
 };
@@ -168,8 +173,8 @@ pub fn joinInnerZ(alloc: std.mem.Allocator, separator: []const u8, slices: []con
 test "joinInnerZ Empty" {
     const alloc = std.testing.allocator;
     const separator = "\n";
-    const slices = [_]CString{};
-    const result = try joinInnerZ(alloc, separator, &slices);
+    const Slices = [_]CString{};
+    const result = try joinInnerZ(alloc, separator, &Slices);
     defer alloc.free(result);
     const expected: String = "";
     try std.testing.expectEqualStrings(expected, result);
@@ -222,7 +227,7 @@ pub fn selfDllPathAlloc(a: std.mem.Allocator, concat_with: String) !String {
             c.GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT, @ptrCast(&options.version), &hm) != 0)
         {
             var path: [std.Io.Dir.max_path_bytes]u8 = undefined;
-            const length = c.GetModuleFileNameA(hm, &path, std.fs.max_path_bytes);
+            const length = c.GetModuleFileNameA(hm, &path, std.Io.Dir.max_path_bytes);
             if (length == 0) {
                 return std.os.windows.unexpectedError(std.os.windows.GetLastError());
             } else {
@@ -260,7 +265,7 @@ pub fn selfExePath() !String {
 // zlinter-disable no_literal_args - the only_system is suspicious and explicit, so I think ok
 pub fn LoadLibraryEx(path_or_name: String, only_system: bool) !std.os.windows.HMODULE {
     if (!only_system) {
-        if (std.fs.path.dirname(path_or_name)) |dirname| {
+        if (std.Io.Dir.path.dirname(path_or_name)) |dirname| {
             const dir = try std.unicode.utf8ToUtf16LeAllocZ(allocator, dirname);
             defer allocator.free(dir);
             if (c.AddDllDirectory(dir) == null) {
@@ -268,7 +273,7 @@ pub fn LoadLibraryEx(path_or_name: String, only_system: bool) !std.os.windows.HM
             }
         }
     }
-    const path_w = (try std.Io.Threaded.sliceToPrefixedFileW(null, std.fs.path.basename(path_or_name), .{})).span().ptr;
+    const path_w = (try std.Io.Threaded.sliceToPrefixedFileW(null, std.Io.Dir.path.basename(path_or_name), .{})).span().ptr;
     var offset: usize = 0;
     if (path_w[0] == '\\' and path_w[1] == '?' and path_w[2] == '?' and path_w[3] == '\\') {
         // + 4 to skip over the \??\
@@ -307,8 +312,8 @@ pub const WinDynLib = struct {
 pub fn getFullPath(alloc: std.mem.Allocator, path: String) !ZString {
     if (builtin.os.tag == .windows) {
         const path16 = try std.Io.Threaded.sliceToPrefixedFileW(null, path, .{});
-        var buffer: [std.fs.max_path_bytes:0]u16 = undefined;
-        const length = c.GetFullPathNameW(path16.span().ptr, std.fs.max_path_bytes, &buffer, null);
+        var buffer: [std.Io.Dir.max_path_bytes:0]u16 = undefined;
+        const length = c.GetFullPathNameW(path16.span().ptr, std.Io.Dir.max_path_bytes, &buffer, null);
         if (length == 0) {
             return std.os.windows.unexpectedError(std.os.windows.GetLastError());
         }
@@ -402,7 +407,7 @@ pub const CliArgsIterator = struct {
                 token = self.line[self.index + 1 .. end];
                 self.index = end + 1;
             } else {
-                const end = std.mem.indexOfScalar(u8, self.line[self.index..], ' ') orelse (self.line.len - self.index);
+                const end = std.mem.findScalar(u8, self.line[self.index..], ' ') orelse (self.line.len - self.index);
                 token = self.line[self.index .. self.index + end];
                 self.index += end;
             }
@@ -480,7 +485,7 @@ pub fn ArrayAddressContext(T: type) type {
 
 /// Variable length array with a maximum length.
 /// Backed by a fixed size array.
-pub fn VariableArray(T: type, comptime max_length: comptime_int) type {
+pub fn VariableArray(T: type, max_length: comptime_int) type {
     return struct {
         /// The backing array. Has always the `MaxLength` size.
         raw: [max_length]T,
@@ -527,7 +532,7 @@ pub fn VariableArray(T: type, comptime max_length: comptime_int) type {
         }
 
         pub const Error = error{LengthExceeded};
-        pub const MaxLength = max_length;
-        pub const Type = T;
+        pub const max_length_value = max_length;
+        pub const element_type = T;
     };
 }

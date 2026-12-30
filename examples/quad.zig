@@ -1,6 +1,6 @@
 const std = @import("std");
-const glfw = @import("zig_glfw");
 const gl = @import("gl");
+const glfw = @import("zig_glfw");
 const engine = @import("engine.zig");
 
 const vertex_source = @embedFile("vertex.vert");
@@ -33,7 +33,7 @@ fn createWindow() ?glfw.Window {
 
 pub fn main(init: std.process.Init) !void {
     const io = init.io;
-    const powerSave = if (init.environ_map.get("POWER_SAVE")) |value| std.fmt.parseInt(usize, value, 0) catch 0 else 0;
+    const power_save = if (init.environ_map.get("POWER_SAVE")) |value| std.fmt.parseInt(usize, value, 0) catch 0 else 0;
     engine.log.info("Showing a window with GLFW and OpenGL", .{});
     engine.log.info("Showing a window with GLFW and OpenGL", .{});
     // Initialize GLFW
@@ -112,9 +112,9 @@ pub fn main(init: std.process.Init) !void {
         gl.DrawArrays(gl.TRIANGLE_STRIP, 0, 4);
 
         window.swapBuffers();
-        if (powerSave > 0) {
+        if (power_save > 0) {
             // zlinter-disable-next-line no_swallow_error
-            std.Io.Clock.Duration.sleep(.{ .raw = .fromMilliseconds(@intCast(powerSave)), .clock = .awake }, io) catch {}; //to miliseconds
+            std.Io.Clock.Duration.sleep(.{ .raw = .fromMilliseconds(@intCast(power_save)), .clock = .awake }, io) catch {}; //to miliseconds
         }
     }
 }

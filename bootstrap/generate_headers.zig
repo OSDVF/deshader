@@ -84,7 +84,7 @@ fn findFunctionArguments(
 ) !void {
     const allocator = options.allocator;
     const arena_allocator = options.arena_allocator;
-    var param_names = std.ArrayListUnmanaged([]const u8).empty;
+    var param_names = std.ArrayList([]const u8).empty;
     defer param_names.deinit(arena_allocator);
     // iterate through the parameters
     var it = proto.iterate(ast);

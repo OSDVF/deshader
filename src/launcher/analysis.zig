@@ -8,8 +8,8 @@
 
 //! Edit-time analysis. Wraps glsl_analyzer library
 const std = @import("std");
-const analyzer = @import("glsl_analyzer");
 const common = @import("common");
+const analyzer = @import("glsl_analyzer");
 
 //
 // Server control
@@ -43,7 +43,7 @@ pub fn isRunning() bool {
 }
 
 pub fn serverThread(port: u16) !void {
-    var gpa = common.GPA.init;
+    var gpa = common.initGpa();
     defer _ = gpa.deinit();
     // the return value of analyzer.main.run() does not contain any specific information in case of running as server
     _ = try analyzer.main.run(common.io, gpa.allocator(), &state, .{

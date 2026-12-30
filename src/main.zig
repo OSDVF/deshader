@@ -12,14 +12,14 @@
 
 const std = @import("std");
 const builtin = @import("builtin");
-const build_options = @import("options");
 const common = @import("common");
+const build_options = @import("options");
 const log = common.log;
-const commands = @import("commands.zig");
-const debug = @import("services/debug.zig");
 const backends = @import("backends.zig");
-const frontend = @import("services/frontend.zig");
+const Commands = @import("commands.zig");
 const declarations = @import("declarations.zig");
+const debug = @import("services/debug.zig");
+const Frontend = @import("services/frontend.zig");
 
 const loaders = @import("backends/loaders.zig");
 const transitive = @import("backends/transitive.zig");
@@ -96,8 +96,8 @@ fn addSourceBreakpoint(
     const condition = options.condition;
     const hit_condition = options.hit_condition;
     const log_message = options.log_message;
-    const result = try frontend.fromOpaque(service).addBreakpoint(
-        frontend.ResourceLocator.fromSourceRef(@fromBackingInt(@intCast(ref)), part),
+    const result = try Frontend.fromOpaque(service).addBreakpoint(
+        Frontend.ResourceLocator.fromSourceRef(@fromBackingInt(@intCast(ref)), part),
         debug.SourceBreakpoint{
             .line = line,
             .column = if (column != 0) column else null,
@@ -123,7 +123,7 @@ fn addSourceBreakpoint(
 }
 
 pub export fn deshaderClearSourceBreakpoints(service: *Service, ref: u64, part: usize) callconv(.c) void {
-    frontend.fromOpaque(service).clearBreakpoints(frontend.ResourceLocator.fromSourceRef(@fromBackingInt(@intCast(ref)), part)) catch |err| {
+    Frontend.fromOpaque(service).clearBreakpoints(Frontend.ResourceLocator.fromSourceRef(@fromBackingInt(@intCast(ref)), part)) catch |err| {
         log.err(err_format, .{ @src().fn_name, err });
         if (@errorReturnTrace()) |trace|
             std.debug.dumpErrorReturnTrace(trace);
@@ -131,7 +131,7 @@ pub export fn deshaderClearSourceBreakpoints(service: *Service, ref: u64, part: 
 }
 
 pub export fn deshaderClearStageBreakpoints(service: *Service, ref: u64) callconv(.c) void {
-    frontend.fromOpaque(service).clearStageBreakpoints(frontend.ResourceLocator.fromSourceRef(@fromBackingInt(@intCast(ref)), 0)) catch |err| {
+    Frontend.fromOpaque(service).clearStageBreakpoints(Frontend.ResourceLocator.fromSourceRef(@fromBackingInt(@intCast(ref)), 0)) catch |err| {
         log.err(err_format, .{ @src().fn_name, err });
         if (@errorReturnTrace()) |trace|
             std.debug.dumpErrorReturnTrace(trace);
@@ -225,7 +225,7 @@ pub export fn deshaderListSourcesUntagged(
 }
 
 pub export fn deshaderRemoveBreakpoint(service: *Service, ref: u64, part: usize, id: usize) callconv(.c) void {
-    frontend.fromOpaque(service).removeBreakpoint(frontend.ResourceLocator.fromSourceRef(@fromBackingInt(@intCast(ref)), part), id) catch |err| {
+    Frontend.fromOpaque(service).removeBreakpoint(Frontend.ResourceLocator.fromSourceRef(@fromBackingInt(@intCast(ref)), part), id) catch |err| {
         log.err(err_format, .{ @src().fn_name, err });
         if (@errorReturnTrace()) |trace|
             std.debug.dumpErrorReturnTrace(trace);
@@ -276,7 +276,7 @@ pub export fn deshaderTag(ref: u64, part_index: usize, path: [*:0]const u8, if_e
 /// Set a physical folder as a workspace for shader sources
 pub export fn deshaderPhysicalWorkspace(virt: [*:0]const u8, physical: [*:0]const u8) callconv(.c) usize {
     _ = _try: {
-        backends.gl.current.mapPhysicalToVirtual(std.mem.span(physical), frontend.ResourceLocator.parse(std.mem.span(virt)) catch |err|
+        backends.gl.current.mapPhysicalToVirtual(std.mem.span(physical), Frontend.ResourceLocator.parse(std.mem.span(virt)) catch |err|
             break :_try err) catch |err| break :_try err;
     } catch |err| {
         log.err(err_format, .{ @src().fn_name, err });
@@ -330,9 +330,9 @@ pub export fn deshaderTaggedSources(payload: StagePayload, if_exists: ExistsBeha
 /// - In `all` mode, all shader threads will report debugging data simultaneously and the selected pivot thread is only a flag for which thread should
 ///   be tracked in the UI.
 pub export fn deshaderThreadMode(single: bool) callconv(.c) void {
-    if (single != frontend.single_thread_mode) {
-        frontend.single_thread_mode = single;
-        for (frontend.allServices()) |s| {
+    if (single != Frontend.single_thread_mode) {
+        Frontend.single_thread_mode = single;
+        for (Frontend.allServices()) |s| {
             s.invalidate();
         }
     }
@@ -364,18 +364,18 @@ pub fn DllMain(
     _ = reserved;
 
     if (builtin.target.os.tag == .windows) {
-        const DLL_PROCESS_DETACH = 0;
-        const DLL_PROCESS_ATTACH = 1;
+        const dll_process_detach = 0;
+        const dll_process_attach = 1;
         switch (reason) {
-            DLL_PROCESS_ATTACH => wrapErrorRunOnLoad(),
-            DLL_PROCESS_DETACH => finalize(),
+            dll_process_attach => wrapErrorRunOnLoad(),
+            dll_process_detach => finalize(),
             else => {},
         }
     }
     return std.os.windows.BOOL.TRUE;
 }
 comptime {
-    if (build_options.otype != .None) {
+    if (build_options.otype != .none) {
         switch (builtin.os.tag) {
             .windows => @export(&DllMain, .{
                 .name = "DllMain",
@@ -403,7 +403,7 @@ fn runOnLoad() !void {
     }
 
     try loaders.loadGlLib(); // at least load gl lib to forward calls. This must be done to ensure any host program has usable GL
-    try transitive.TransitiveSymbols.loadOriginal();
+    try transitive.transitive_symbols.loadOriginal();
 
     if (!loaders.ignored) {
         // maybe it was not checked yet
@@ -419,9 +419,9 @@ fn runOnLoad() !void {
     } else {
         return;
     }
-    try frontend.initStatic(common.allocator);
+    try Frontend.initStatic(common.allocator);
 
-    var configs = std.ArrayListUnmanaged(commands.MutliListener.Config).empty;
+    var configs = std.ArrayList(Commands.MutliListener.Config).empty;
     defer configs.deinit(common.allocator);
     const default = try parseConfigAlloc(common.env.get(common.env_prefix ++ "COMMANDS") orelse
         common.default_ws_url, common.default_ws_url, common.default_ws_port_n);
@@ -441,7 +441,7 @@ fn runOnLoad() !void {
             common.allocator.free(c.host);
     }
 
-    commands.instance = try commands.MutliListener.start(common.allocator, configs.items);
+    Commands.instance = try Commands.MutliListener.start(common.allocator, configs.items);
     for (configs.items) |c| common.allocator.free(c.host);
 }
 
@@ -453,12 +453,12 @@ fn finalize() callconv(.c) void {
     defer @call(.never_inline, common.deinit, .{});
 
     @call(.never_inline, loaders.deinit, .{}); // also deinits gl_shaders
-    if (commands.instance) |i| {
-        @call(.never_inline, commands.MutliListener.stop, .{i});
+    if (Commands.instance) |i| {
+        @call(.never_inline, Commands.MutliListener.stop, .{i});
         @call(.never_inline, std.mem.Allocator.destroy, .{ common.allocator, i });
     }
     if (!loaders.ignored) {
-        @call(.never_inline, frontend.deinitStatic, .{});
+        @call(.never_inline, Frontend.deinitStatic, .{});
     }
 }
 
@@ -474,7 +474,7 @@ fn wrapErrorRunOnLoad() callconv(.c) void {
 
 //#endregion
 
-fn parseConfigAlloc(uri: ?String, default: String, default_port: u16) !commands.MutliListener.Config {
+fn parseConfigAlloc(uri: ?String, default: String, default_port: u16) !Commands.MutliListener.Config {
     const parsed = if (uri) |u|
         std.Uri.parse(u) catch std.Uri.parseAfterScheme(std.mem.sliceTo(default, ':'), u) catch fallback: {
             log.err("Invalid URI: {s}", .{u});
@@ -483,15 +483,15 @@ fn parseConfigAlloc(uri: ?String, default: String, default_port: u16) !commands.
     else
         std.Uri.parse(default) catch unreachable;
     return .{
-        .host = try std.fmt.allocPrint(common.allocator, "{}", .{
+        .host = try common.allocator.print("{}", .{
             std.fmt.alt(parsed.host orelse (std.Uri.parse(default) catch unreachable).host.?, .formatRaw),
         }),
         .port = parsed.port orelse default_port,
-        .protocol = if (std.ascii.eqlIgnoreCase(parsed.scheme, "ws")) .WS else .HTTP,
+        .protocol = if (std.ascii.eqlIgnoreCase(parsed.scheme, "ws")) .websocket else .http,
     };
 }
 
-fn configNotEqual(a: commands.MutliListener.Config, mb: ?commands.MutliListener.Config) bool {
+fn configNotEqual(a: Commands.MutliListener.Config, mb: ?Commands.MutliListener.Config) bool {
     if (mb) |b| if (a.protocol != b.protocol or !std.ascii.eqlIgnoreCase(a.host, b.host) or a.port != b.port) {
         return true;
     };

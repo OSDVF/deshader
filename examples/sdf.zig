@@ -1,6 +1,6 @@
 const std = @import("std");
-const glfw = @import("zig_glfw");
 const gl = @import("gl");
+const glfw = @import("zig_glfw");
 const engine = @import("engine.zig");
 
 const vertex_source = @embedFile("vertex.vert");
@@ -28,12 +28,13 @@ pub fn onResize(window: glfw.Window, width: u32, height: u32) void {
 // Procedure table that will hold OpenGL functions loaded at runtime.
 var procs: gl.ProcTable = undefined;
 // count of seconds from the start of the program
+// zlinter-disable-next-line declaration_naming
 var iTime: f32 = 0;
 
 pub fn main(init: std.process.Init) !void {
     const clock = std.Io.Clock.real;
     const start_time = clock.now(init.io);
-    const powerSave = std.fmt.parseInt(usize, init.environ_map.get("POWER_SAVE") orelse "0", 0) catch 0;
+    const power_save = std.fmt.parseInt(usize, init.environ_map.get("POWER_SAVE") orelse "0", 0) catch 0;
     engine.log.info("Showing a SDF window with GLFW and OpenGL", .{});
     // Initialize GLFW
     glfw.setErrorCallback(engine.errorCallback);
@@ -75,10 +76,10 @@ pub fn main(init: std.process.Init) !void {
     defer gl.DeleteProgram(program);
     const vertex = engine.createShader(vertex_source, gl.VERTEX_SHADER);
     const fragment = engine.createShader(fragment_source, gl.FRAGMENT_SHADER);
-    // zwanzig-disable: no_comment_out_code
+    // zlinter-disable: no_comment_out_code
     //gl.ObjectLabel(gl.SHADER, vertex, -1, "myvertex.vert");
     //gl.ObjectLabel(gl.SHADER, fragment, -1, "myfragment.frag");
-    // zwanzig-enable: no_comment_out_code
+    // zlinter-enable: no_comment_out_code
     gl.AttachShader(program, vertex);
     gl.AttachShader(program, fragment);
     engine.linkProgram(program);
@@ -98,7 +99,9 @@ pub fn main(init: std.process.Init) !void {
     gl.VertexAttribPointer(0, 2, gl.FLOAT, gl.FALSE, 0, 0);
     gl.VertexArrayVertexBuffer(vao, 0, vertex_buffer, 0, 2 * @sizeOf(f32));
 
+    // zlinter-disable-next-line declaration_naming
     const iResolution = gl.GetUniformLocation(program, "iResolution");
+    // zlinter-disable-next-line declaration_naming
     const iTimeLoc = gl.GetUniformLocation(program, "iTime");
 
     gl.Disable(gl.CULL_FACE);
@@ -117,8 +120,8 @@ pub fn main(init: std.process.Init) !void {
         gl.DrawArrays(gl.TRIANGLE_STRIP, 0, 4);
 
         window.swapBuffers();
-        if (powerSave > 0) {
-            try std.Io.sleep(init.io, .fromNanoseconds(@intCast(powerSave * 1_000_000)), .real); // in microseconds
+        if (power_save > 0) {
+            try std.Io.sleep(init.io, .fromNanoseconds(@intCast(power_save * 1_000_000)), .real); // in microseconds
         }
     }
 }

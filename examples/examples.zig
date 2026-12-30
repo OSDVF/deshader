@@ -2,7 +2,7 @@ const std = @import("std");
 const options = @import("options");
 
 pub fn main(init: std.process.Init) !void {
-    var gpa = std.heap.DebugAllocator(.{}).init;
+    var gpa: std.heap.SafeAllocator = .init(std.heap.page_allocator, .{});
     defer _ = gpa.deinit();
     const allocator = gpa.allocator();
 
@@ -10,7 +10,7 @@ pub fn main(init: std.process.Init) !void {
     defer allocator.free(base_dir);
 
     for (options.exampleNames) |example_name| {
-        const example_path = try std.fs.path.join(allocator, &.{ base_dir, "deshader-examples", example_name });
+        const example_path = try std.Io.Dir.path.join(allocator, &.{ base_dir, "deshader-examples", example_name });
         defer allocator.free(example_path);
         std.log.debug("spawning {s}", .{example_path});
         var child_process = try std.process.spawn(init.io, .{ .argv = &.{example_path} });

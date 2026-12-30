@@ -46,15 +46,15 @@ pub fn main(init: std.process.Init) !void {
     const icon_bytes = try icon_reader.interface.allocRemaining(gpa, .limited(10_000_000));
     defer gpa.free(icon_bytes);
 
-    const index_path = try std.fs.path.join(gpa, &.{ docs_dir, "index.html" });
+    const index_path = try std.Io.Dir.path.join(gpa, &.{ docs_dir, "index.html" });
     defer gpa.free(index_path);
     const source_bytes = try std.Io.Dir.cwd().readFileAlloc(io, index_path, gpa, .limited(50_000_000));
     defer gpa.free(source_bytes);
 
     const search = " class=\"logo\" href=\"#\">";
-    const logo_start = std.mem.indexOf(u8, source_bytes, search) orelse return error.LogoNotFound;
+    const logo_start = std.mem.find(u8, source_bytes, search) orelse return error.LogoNotFound;
     const after_open_tag = logo_start + search.len;
-    const closing_tag = std.mem.indexOfPos(u8, source_bytes, after_open_tag, "</a>") orelse return error.ClosingTagNotFound;
+    const closing_tag = std.mem.findPos(u8, source_bytes, after_open_tag, "</a>") orelse return error.ClosingTagNotFound;
 
     var output = std.ArrayList(u8).empty;
     defer output.deinit(gpa);

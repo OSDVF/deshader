@@ -96,15 +96,15 @@ pub fn main(init: std.process.Init) !void {
             }
             for (symbol_prefixes.items) |prefix| {
                 if (std.mem.startsWith(u8, symbol_name_windows.?, prefix)) {
-                    try gl_procs.put(arena, try std.fmt.allocPrint(arena, "pub var {s}", .{symbol_name_windows.?}), {});
+                    try gl_procs.put(arena, try arena.print("pub var {s}", .{symbol_name_windows.?}), {});
                 }
             }
         } else for (lib_names.items) |self_lib_name| {
-            if (std.mem.indexOf(u8, lib_name.?, self_lib_name) != null) {
+            if (std.mem.find(u8, lib_name.?, self_lib_name) != null) {
                 for (symbol_prefixes.items) |prefix| { // macOS symbols are prefixed with underscore
                     const symbol_name = if (target == .macos) symbol_name_unix.?[1..] else symbol_name_unix.?;
                     if (std.mem.startsWith(u8, symbol_name, prefix)) {
-                        try gl_procs.put(arena, try std.fmt.allocPrint(arena, "pub var {s}", .{symbol_name_unix.?}), {});
+                        try gl_procs.put(arena, try arena.print("pub var {s}", .{symbol_name_unix.?}), {});
                     }
                 }
             }

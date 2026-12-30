@@ -7,15 +7,16 @@
 // MIT + No Capture License (MITNC-1.1). See LICENSE.md for details.
 
 const std = @import("std");
-const common = @import("../common.zig");
 const options = @import("options");
+const common = @import("../common.zig");
 
-pub const DeshaderLog = std.log.scoped(.Deshader);
+pub const deshader_log = std.log.scoped(.Deshader);
+// zlinter-disable-next-line declaration_naming
 pub var log_listener: ?*const fn (level: std.log.Level, scope: []const u8, message: []const u8) void = null;
 
 pub fn logFn(comptime level: std.log.Level, comptime scope: @TypeOf(.EnumLiteral), comptime format: []const u8, args: anytype) void {
     if (log_listener != null) {
-        if (std.fmt.allocPrint(common.allocator, format, args)) |message| {
+        if (common.allocator.print(format, args)) |message| {
             log_listener.?(level, @tagName(scope), message);
         } else |err| {
             _ = err catch {};

@@ -10,7 +10,7 @@
 
 const std = @import("std");
 const builtin = @import("builtin");
-const RenameVcpkg = @import("rename_vcpkg.zig");
+const rename_vcpkg = @import("rename_vcpkg.zig");
 const String = []const u8;
 
 step: *std.Build.Step,
@@ -124,7 +124,7 @@ pub fn vcpkg(self: *@This(), triplet: String) !void {
     self.applyEnv(vcpkg_run);
     self.step.dependOn(&vcpkg_run.step);
     if (self.target.os.tag == .windows) {
-        self.step.dependOn(RenameVcpkg.addRenameVcpkg(b, triplet, b.graph.release_mode == .off, &vcpkg_run.step));
+        self.step.dependOn(rename_vcpkg.addRenameVcpkg(b, triplet, b.graph.release_mode == .off, &vcpkg_run.step));
     }
     self.has_vcpkg = true;
 }

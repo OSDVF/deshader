@@ -11,15 +11,15 @@
 
 const std = @import("std");
 const builtin = @import("builtin");
-const positron = @import("positron");
-const httpz = @import("httpz");
 const common = @import("common");
+const httpz = @import("httpz");
 const build_options = @import("options");
+const positron = @import("positron");
 const extended_wv = @import("extended_wv.zig");
 
 const log = std.log.scoped(.GUI);
 
-const C = @import("c_launcher");
+const c_launcher = @import("c_launcher");
 
 const String = []const u8;
 const ZString = [:0]const u8;
@@ -36,7 +36,7 @@ pub fn getProductJson(allocator: std.mem.Allocator, https: bool, srv_authority: 
     } else null;
     defer if (comm_authority) |a| allocator.free(a);
 
-    const name = if (comm_authority) |c| try std.fmt.allocPrint(allocator, "Deshader {s}", .{c}) else null;
+    const name = if (comm_authority) |c| try allocator.print("Deshader {s}", .{c}) else null;
     defer if (name) |n| allocator.free(n);
 
     return try std.json.Stringify.valueAlloc(allocator, .{
@@ -102,9 +102,9 @@ fn productJsonHandler(_: *Provider.WrappedHandler, req: *httpz.Request, res: *ht
 var provide_thread: ?std.Thread = null;
 
 fn resolveMime(path: String) String {
-    const lastDot = std.mem.lastIndexOf(u8, path, &[_]u8{@as(u8, '.')});
-    const fileExt = if (lastDot != null) path[lastDot.? + 1 ..] else "";
-    const case = std.meta.stringToEnum(enum { html, htm, js, map, ts, css, json, other }, fileExt) orelse .other;
+    const last_dot = std.mem.findLast(u8, path, &[_]u8{@as(u8, '.')});
+    const file_ext = if (last_dot != null) path[last_dot.? + 1 ..] else "";
+    const case = std.meta.stringToEnum(enum { css, htm, html, js, json, map, other, ts }, file_ext) orelse .other;
     return switch (case) {
         .html, .htm => "text/html",
         .js, .ts => "text/javascript",
@@ -133,19 +133,13 @@ fn decompress(allocator: std.mem.Allocator, comptime file: String, dll_path: Str
     }
 }
 
-const Handler = struct {
-    fn additionalHandler(_: *positron.Provider(@This()), req: *httpz.Request, res: *httpz.Response) void {
-        if (std.ascii.findIgnoreCase(req.url.path, "deshader-vscode/dist") != null) {
-            res.header("Cache-Control", "max-age=0, public");
-        } else res.header("Cache-Control", "max-age=1800, public");
-    }
-
+const handler = struct {
     fn addDeflateHeaders(_: *positron.Provider(@This()), _: *httpz.Request, res: *httpz.Response) void {
         res.header("Content-Encoding", "deflate");
     }
 };
 
-const Provider = positron.Provider(Handler);
+const Provider = positron.Provider(handler);
 
 const ext_js_address = "/deshader-vscode/dist/extension.js";
 // basicaly a HTTP server
@@ -158,16 +152,15 @@ pub fn createEditorProvider(port: u16, options: struct { commands_uri: ?String, 
 
     // zwanzig false positive (store-violations-engine): `BufSet.insert`
     // duplicates the string into its own allocator (common.allocator), so
-    // `concatOrigin` (provider arena) can be freed without dangling the set.
+    // `concat_origin` (provider arena) can be freed without dangling the set.
     // zwanzig-disable: store-violations-engine
     inline for (.{ "localhost", "127.0.0.1" }) |origin| {
-        const concatOrigin = try std.fmt.allocPrint(
-            allocator,
+        const concat_origin = try allocator.print(
             "http://{s}:{d}",
             .{ origin, port },
         );
-        defer allocator.free(concatOrigin);
-        try provider.server.handler.allowed_origins.?.insert(concatOrigin);
+        defer allocator.free(concat_origin);
+        try provider.server.handler.allowed_origins.?.insert(concat_origin);
     }
     try provider.router.tryGet("/deshader-vscode/*", Provider.DirContext.handle, .{ .data = provider.dir });
     // zwanzig-enable: store-violations-engine
@@ -182,12 +175,12 @@ pub fn createEditorProvider(port: u16, options: struct { commands_uri: ?String, 
     }
     inline for (build_options.files) |file| {
         @setEvalBranchQuota(5000);
-        const lastDot = comptime std.mem.lastIndexOfScalar(u8, file, '.');
-        const fileExt = if (lastDot != null) file[lastDot.? + 1 ..] else "";
+        const last_dot = comptime std.mem.findScalarLast(u8, file, '.');
+        const file_ext = if (last_dot != null) file[last_dot.? + 1 ..] else "";
         const mime_type = resolveMime(file);
 
         if (builtin.optimize != .debug and
-            comptime (std.ascii.findIgnoreCase(fileExt, "map") != null or std.ascii.findIgnoreCase(fileExt, "ts") != null))
+            comptime (std.ascii.findIgnoreCase(file_ext, "map") != null or std.ascii.findIgnoreCase(file_ext, "ts") != null))
         {
             comptime continue; // Do not include sourcemaps in release builds
         }
@@ -207,18 +200,18 @@ pub fn createEditorProvider(port: u16, options: struct { commands_uri: ?String, 
                 }, .{});
 
                 defer allocator.free(json);
-                const editor_config = try std.fmt.allocPrint(allocator,
+                const editor_config = try allocator.print(
                     \\{s}
                     \\globalThis.deshader={s}
                 ++ "", .{ decompressed_data, json });
                 _ = try provider.addContentNoAlloc(f_address, mime_type, editor_config);
             } else if (builtin.optimize != .debug) {
                 const context = try provider.addContentNoAlloc(f_address, mime_type, compressed_or_content);
-                context.additional_handler = &Handler.addDeflateHeaders;
+                context.additional_handler = &handler.addDeflateHeaders;
             }
         } else if (builtin.optimize != .debug) {
             const context = try provider.addContentNoAlloc(f_address, mime_type, compressed_or_content);
-            context.additional_handler = &Handler.addDeflateHeaders;
+            context.additional_handler = &handler.addDeflateHeaders;
         }
     }
 
@@ -292,7 +285,7 @@ var state = extended_wv.State{
     .view = undefined,
 };
 
-pub const DESHADER_GUI_URL = common.env_prefix ++ "GUI_URL";
+pub const deshader_gui_url = common.env_prefix ++ "GUI_URL";
 
 /// Spawns a new thread that runs the editor
 /// This function will block until the editor is ready to be used
@@ -305,7 +298,7 @@ pub fn editorShow(port: u16, options: struct { commands_host: ?String, lsp_host:
     if (global_provider == null) {
         try serverStart(port, .{ .commands_url = options.commands_host, .lsp_host = options.lsp_host });
     }
-    if (gui_process != null or common.env.get(DESHADER_GUI_URL) != null) {
+    if (gui_process != null or common.env.get(deshader_gui_url) != null) {
         log.err("GUI already running", .{});
         return error.AlreadyRunning;
     }
@@ -323,7 +316,7 @@ pub fn editorShow(port: u16, options: struct { commands_host: ?String, lsp_host:
         const exe_or_dll_path = try common.selfExePath();
         // Duplicate the current process and set env vars to indicate that the child should act as the Editor Window
         // the "editor" parameter is really ignored but it is here for reference to be found easily in process list
-        common.env.set(DESHADER_GUI_URL, base_url);
+        common.env.set(deshader_gui_url, base_url);
 
         gui_process = try std.process.spawn(common.io, .{
             .argv = &.{ exe_or_dll_path, "editor" },
@@ -333,7 +326,7 @@ pub fn editorShow(port: u16, options: struct { commands_host: ?String, lsp_host:
             .stderr = .inherit,
             .expand_arg0 = .no_expand,
         });
-        common.env.remove(DESHADER_GUI_URL);
+        common.env.remove(deshader_gui_url);
 
         // Watch the child process and inform about its end
         const watcher = try std.Thread.spawn(.{ .allocator = common.allocator }, struct {
@@ -398,14 +391,14 @@ pub fn guiProcess(url: String, title: ZString) !void {
 
     const deshader = "deshader";
     const window = if (builtin.os.tag == .linux) create: {
-        _ = C.gtk_init_check(null, null);
-        C.g_set_prgname(deshader);
+        _ = c_launcher.gtk_init_check(null, null);
+        c_launcher.g_set_prgname(deshader);
         // Application name must be set before the window is created to be accepted by the window manager (and to assign the icon)
-        C.g_set_application_name(title);
-        C.gtk_window_set_default_icon_name(deshader);
-        const w = C.gtk_window_new(C.GTK_WINDOW_TOPLEVEL);
-        C.gtk_window_set_icon_name(@ptrCast(w), deshader);
-        C.gtk_window_set_wmclass(@ptrCast(w), deshader, title);
+        c_launcher.g_set_application_name(title);
+        c_launcher.gtk_window_set_default_icon_name(deshader);
+        const w = c_launcher.gtk_window_new(c_launcher.GTK_WINDOW_TOPLEVEL);
+        c_launcher.gtk_window_set_icon_name(@ptrCast(w), deshader);
+        c_launcher.gtk_window_set_wmclass(@ptrCast(w), deshader, title);
         break :create w;
     } else null;
 
@@ -414,15 +407,15 @@ pub fn guiProcess(url: String, title: ZString) !void {
     };
     defer state.view.destroy();
 
-    const titleZ = try common.allocator.dupeSentinel(u8, title, 0);
-    defer common.allocator.free(titleZ);
-    state.view.setTitle(titleZ);
+    const title_z = try common.allocator.dupeSentinel(u8, title, 0);
+    defer common.allocator.free(title_z);
+    state.view.setTitle(title_z);
     state.view.setSize(800, 600, .none);
     const exe = try resolveSelfDllTarget(common.allocator);
     defer common.allocator.free(exe);
 
     if (builtin.os.tag != .linux) {
-        const icon = try std.fs.path.joinZ(common.allocator, &.{ std.fs.path.dirname(exe) orelse ".", deshader ++ ".ico" });
+        const icon = try std.Io.Dir.path.joinZ(common.allocator, &.{ std.Io.Dir.path.dirname(exe) orelse ".", deshader ++ ".ico" });
         defer common.allocator.free(icon);
         if (std.Io.Dir.cwd().access(common.io, icon, .{})) {
             state.view.setIcon(icon);
@@ -434,9 +427,9 @@ pub fn guiProcess(url: String, title: ZString) !void {
     state.injectFunctions();
 
     // Inform the deshader-editor VSCode extension that it is running inside embdedded editor
-    const urlZ = try common.allocator.dupeSentinel(u8, url, 0);
-    defer common.allocator.free(urlZ);
-    state.view.navigate(urlZ);
+    const url_z = try common.allocator.dupeSentinel(u8, url, 0);
+    defer common.allocator.free(url_z);
+    state.view.navigate(url_z);
     state.view.run();
     gui_mutex.lockUncancelable(common.io);
     gui_shutdown.signal(common.io);
@@ -480,7 +473,7 @@ fn isRunning(_: *Provider.WrappedHandler, _: *httpz.Request, res: *httpz.Respons
     res.body = if (state.running) "true" else "false";
 }
 
-fn run(handler: *Provider.WrappedHandler, req: *httpz.Request, res: *httpz.Response) !void {
+fn run(wrapped_handler: *Provider.WrappedHandler, req: *httpz.Request, res: *httpz.Response) !void {
     var args = try common.argsFromFullCommand(res.arena, req.url.path);
     defer if (args) |*a| a.deinit(res.arena);
     if (state.running) {
@@ -504,7 +497,7 @@ fn run(handler: *Provider.WrappedHandler, req: *httpz.Request, res: *httpz.Respo
         var w = res.writer();
         try w.print("{?}", .{state.target.id});
         // Because the subprocess inherited the socket, we need to close it here
-        if (handler.provider().server._listener) |socket| {
+        if (wrapped_handler.provider().server._listener) |socket| {
             if (std.c.shutdown(socket, std.posix.SHUT.RDWR) != 0) {
                 const errno_val = std.posix.errno(-1);
                 log.err("Failed to shutdown socket: {}", .{errno_val});

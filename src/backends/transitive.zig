@@ -8,13 +8,13 @@
 
 const std = @import("std");
 const builtin = @import("builtin");
-const options = @import("options");
-const gl = @import("gl");
 const common = @import("common");
+const gl = @import("gl");
+const options = @import("options");
 const log = common.log;
 
-const loaders = @import("loaders.zig");
 const APIs = @import("loaders.zig").APIs;
+const loaders = @import("loaders.zig");
 
 const String = []const u8;
 
@@ -23,7 +23,7 @@ const String = []const u8;
 //
 // TODO: can use ELF filters https://github.com/aritger/libgl-elf-tricks-demo on Linux
 // or https://github.com/magnusstubman/dll-exports  #pragma comment(linker, "/export:func=target_module.func,@100") on Windows to avoid trampolines
-pub const TransitiveSymbols = struct {
+pub const transitive_symbols = struct {
     const transitive_procs = @import("transitive_exports");
 
     pub fn createCBackendTrampoline(target: anytype) type {
@@ -144,7 +144,7 @@ pub const TransitiveSymbols = struct {
                 'v' => APIs.vk.lib.?,
                 'e' => APIs.gl.egl.lib,
                 'w' => APIs.gl.wgl.lib,
-                else => @panic(try std.fmt.allocPrint(common.allocator, "Unknown GL or VK function prefix: {c}", .{prefix})),
+                else => @panic(try common.allocator.print("Unknown GL or VK function prefix: {c}", .{prefix})),
             };
             const with_null = try common.allocator.dupeSentinel(u8, symbol_name, 0);
             defer common.allocator.free(with_null);

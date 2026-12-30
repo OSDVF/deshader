@@ -10,8 +10,8 @@
 
 // zlinter-disable field_naming - Fields are named to match the GLSL spec and the AST nodes
 const std = @import("std");
+const log = @import("common").logging.deshader_log;
 const analyzer = @import("glsl_analyzer");
-const log = @import("common").logging.DeshaderLog;
 const decls = @import("../declarations.zig");
 
 const String = []const u8;
@@ -37,7 +37,7 @@ pub fn numberType(number: String) String {
         if (!std.ascii.isDigit(number[i])) break i;
     } else number.len;
 
-    if (std.mem.indexOfScalar(u8, number, '.') != null) {
+    if (std.mem.findScalar(u8, number, '.') != null) {
         // decimal
         if (len > 8) { // 32bit float is roughly 7 decimal points (+ the dot)
             return types.double;
@@ -201,7 +201,7 @@ pub fn resolveNumber(text: String) Symbol.Content {
 
 pub const Scope = struct {
     /// Maps field name to its type
-    pub const Fields = std.StringArrayHashMapUnmanaged(Symbol.Type);
+    pub const Fields = std.array_hash_map.String(Symbol.Type);
 
     parent: ?*Scope = null,
     /// Blocks and structures. Maps type name to its fields
@@ -210,7 +210,7 @@ pub const Scope = struct {
     functions: *Functions,
 
     variables: std.StringHashMapUnmanaged(Symbol) = .empty,
-    //children: std.ArrayListUnmanaged(*Scope) = .empty,
+    //children: std.ArrayList(*Scope) = .empty,
 
     /// Create a child scope whose parent field will be initialized to this scope
     pub fn addChild(self: *@This(), allocator: std.mem.Allocator) !*Scope {
@@ -399,12 +399,12 @@ pub const Scope = struct {
         return result;
     }
 
-    pub const Functions = std.HashMapUnmanaged(Symbol.Overload, Symbol, Symbol.Overload.Context, std.hash_map.default_max_load_percentage);
+    pub const Functions = std.HashMapUnmanaged(Symbol.Overload, Symbol, Symbol.Overload.context, std.hash_map.default_max_load_percentage);
 
     pub const Snapshot = struct {
         all: Variables = .empty,
         filtered: Variables = .empty,
-        types: std.StringArrayHashMapUnmanaged(String) = .empty,
+        types: std.array_hash_map.String(String) = .empty,
 
         pub fn deinit(self: *@This(), allocator: std.mem.Allocator) void {
             for (self.all.values()) |variable| {
@@ -424,7 +424,7 @@ pub const Scope = struct {
         }
 
         /// Maps variable names to their types
-        pub const Variables = std.StringArrayHashMapUnmanaged(Type);
+        pub const Variables = std.array_hash_map.String(Type);
     };
 };
 
@@ -473,13 +473,13 @@ pub const Type = union(enum) {
     };
 
     pub const Normal = union(enum) {
-        image: Image,
-        primitive: Primitive,
-        texture: Image,
-        sampler: Sampler,
         /// Inside `Snapshot` the struct name is owned by the allocator that created the snapshot and instances of the same struct
         /// point to the same name in the `types` hashmap
         @"struct": String,
+        image: Image,
+        primitive: Primitive,
+        sampler: Sampler,
+        texture: Image,
         void: void,
 
         pub fn deinit(_: *@This(), _: std.mem.Allocator) void {
@@ -496,13 +496,13 @@ pub const Type = union(enum) {
         };
 
         pub const Data = enum {
-            uint,
-            uint64_t,
+            bool,
+            double,
+            float,
             int,
             int64_t,
-            float,
-            double,
-            bool,
+            uint,
+            uint64_t,
 
             /// Size in bytes for storage in the debug output channel
             pub fn size(self: @This()) usize {
@@ -556,7 +556,7 @@ pub const Type = union(enum) {
                         .kind = kind,
                         .type = data,
                     },
-                    .shadow = std.mem.indexOf(u8, suffix, "Shadow") != null,
+                    .shadow = std.mem.find(u8, suffix, "Shadow") != null,
                 } else null;
             }
         };
@@ -597,18 +597,18 @@ pub const Type = union(enum) {
                             else => return null,
                         };
 
-                    result.ms = std.mem.indexOf(u8, suffix[i..], "MS") != null;
-                    result.array = std.mem.indexOf(u8, suffix[i..], "Array") != null;
+                    result.ms = std.mem.find(u8, suffix[i..], "MS") != null;
+                    result.array = std.mem.find(u8, suffix[i..], "Array") != null;
                     return result;
                 }
 
                 pub const Size = enum {
-                    Buffer,
-                    Cube,
                     @"1D",
                     @"2D",
                     @"2DRect",
                     @"3D",
+                    Buffer,
+                    Cube,
                 };
             };
         };
@@ -657,7 +657,7 @@ pub const Type = union(enum) {
             return null;
         }
 
-        fn parseExplicit(t: String, prefix: enum { u, i, f }) ?@This() {
+        fn parseExplicit(t: String, prefix: enum { f, i, u }) ?@This() {
             switch (t[0]) {
                 '1' => switch (t[1]) {
                     '6' => if (parseMultidim(t[3..], switch (prefix) {
@@ -866,7 +866,7 @@ pub const Symbol = struct {
 
     /// Mangles the function name and parameter types into a unique identifier
     pub fn mangle(allocator: std.mem.Allocator, name: String, parameters: []String) !String {
-        var result = std.ArrayListUnmanaged(u8).empty;
+        var result = std.ArrayList(u8).empty;
         errdefer result.deinit(allocator);
 
         var w = result.writer(allocator);
@@ -977,7 +977,7 @@ pub const Symbol = struct {
 
         /// Some types in the spec have a `[]` suffix to indicate that they are arrays
         pub fn parse(allocator: std.mem.Allocator, identifier: String) !@This() {
-            if (std.mem.indexOfScalar(u8, identifier, '[')) |i| {
+            if (std.mem.findScalar(u8, identifier, '[')) |i| {
                 return .{
                     .array = .{
                         .base = identifier[0..i], // TODO preprocess the spec to not require doing this
@@ -1015,7 +1015,7 @@ pub const Symbol = struct {
         name: String,
         parameters: []const Symbol.Type,
 
-        pub const Context = struct {
+        pub const context = struct {
             // TODO match only by part of the overload
             pub fn hash(_: @This(), key: Overload) u64 {
                 var h = std.hash.Wyhash.init(0);

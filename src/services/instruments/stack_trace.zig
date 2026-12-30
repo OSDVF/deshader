@@ -8,14 +8,14 @@
 
 const std = @import("std");
 
-const analyzer = @import("glsl_analyzer");
-const debug = @import("../debug.zig");
-const decls = @import("../../declarations.zig");
-const frontend = @import("../frontend.zig");
 const log = @import("common").log;
+const analyzer = @import("glsl_analyzer");
+const decls = @import("../../declarations.zig");
+const debug = @import("../debug.zig");
+const Frontend = @import("../frontend.zig");
 const Processor = @import("../processor.zig");
-const PivotThread = @import("pivot_thread.zig");
 const sema = @import("../sema.zig");
+const PivotThread = @import("pivot_thread.zig");
 const Step = @import("step.zig");
 
 pub const Error = error{NoStepNearCall};
@@ -33,7 +33,7 @@ pub const default_max_entries = 32;
 pub const Trace = []align(1) debug.StackFrame.Id;
 
 pub fn deinitStage(stage: *decls.types.Stage) anyerror!void {
-    const s = frontend.Shader.Stage.fromOpaque(stage);
+    const s = Frontend.Shader.Stage.fromOpaque(stage);
     if (s.state) |state| if (traceResponse(&state.channels)) |trace| {
         s.allocator.destroy(trace);
     };
@@ -54,7 +54,7 @@ pub fn setup(processor: *Processor) anyerror!void {
 
     const stack_trace = try processor.addStorage(
         id,
-        .PreferBuffer,
+        .prefer_buffer,
         .@"4U32",
         null,
         null,
@@ -81,15 +81,15 @@ pub fn stackTrace(allocator: std.mem.Allocator, args: debug.StackTraceArguments)
     const levels = args.levels orelse 1;
     const start_frame = args.startFrame orelse 0;
 
-    var result = std.ArrayListUnmanaged(debug.StackFrame).empty;
-    const locator = frontend.Running.Locator.parse(args.threadId);
+    var result = std.ArrayList(debug.StackFrame).empty;
+    const locator = Frontend.Running.Locator.parse(args.threadId);
     const service = try locator.service();
 
     service.user_action = true;
 
     const stage = service.Shaders.all.get(locator.stage()) orelse return error.TargetNotFound;
-    const r = Step.responses(&((stage.program orelse return frontend.Error.NoInstrumentation).state orelse
-        return frontend.Error.NoInstrumentation).channels).?;
+    const r = Step.responses(&((stage.program orelse return Frontend.Error.NoInstrumentation).state orelse
+        return Frontend.Error.NoInstrumentation).channels).?;
 
     const total_frames = if (r.reached) |step| total: {
         // TODO re-instrument for more frames
@@ -129,10 +129,10 @@ pub fn stackTrace(allocator: std.mem.Allocator, args: debug.StackTraceArguments)
 
 fn stepToFrame(
     allocator: std.mem.Allocator,
-    service: *frontend,
+    service: *Frontend,
     offset: Step.StepOffset,
     step: debug.StackFrame.Id,
-    result: *std.ArrayListUnmanaged(debug.StackFrame),
+    result: *std.ArrayList(debug.StackFrame),
 ) !void {
     const steps = offset.part.possible_steps orelse return error.NoInstrumentation;
 

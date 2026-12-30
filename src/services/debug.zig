@@ -21,9 +21,9 @@ const std = @import("std");
 const String = []const u8;
 
 pub const MessageType = enum {
+    event,
     request,
     response,
-    event,
 };
 
 pub const Message = struct {
@@ -106,9 +106,9 @@ pub const ThreadEvent = struct {
     threadId: usize,
 
     pub const Reason = union(enum) {
-        started: void,
         exited: void,
         other: String,
+        started: void,
 
         pub fn jsonStringify(self: @This(), jw: anytype) !void {
             switch (self) { // do not include the event name
@@ -145,7 +145,7 @@ pub const Breakpoint = struct {
     reason: ?String = null,
 };
 
-pub const Reason = enum { new, changed, removed };
+pub const Reason = enum { changed, new, removed };
 pub const BreakpointEvent = struct {
     reason: Reason,
     breakpoint: Breakpoint,
@@ -265,11 +265,11 @@ pub const ProgressEndEvent = struct {
 pub const InvalidatedEvent = struct {
     pub const Areas = enum {
         all,
+        /// Deshader-specific
+        contexts,
         stacks,
         threads,
         variables,
-        /// Deshader-specific
-        contexts,
     };
     areas: ?[]const Areas,
     /// If specified, the client only needs to refetch data related to this thread.
@@ -371,7 +371,7 @@ pub const LaunchArguments = struct {
     stopOnEntry: ?bool,
 };
 
-pub const ConsoleType = enum { debugConsole, integratedTerminal, externalTerminal };
+pub const ConsoleType = enum { debugConsole, externalTerminal, integratedTerminal };
 
 pub const Protocol = enum { http, https, ws, wss };
 
@@ -522,7 +522,7 @@ pub const DataBreakpointInfoResponse = struct {
 };
 
 pub const DataBreakpoint = struct {
-    pub const AccessType = enum { read, write, readWrite };
+    pub const AccessType = enum { read, readWrite, write };
     dataId: String,
     accessType: AccessType,
     condition: ?String,
@@ -920,6 +920,7 @@ pub const LoadedSourcesRequest = struct {
     arguments: ?LoadedSourcesArguments,
 };
 
+// zlinter-disable-next-line declaration_naming - DAP protocol type
 pub const LoadedSourcesArguments = struct {};
 
 pub const LoadedSourcesResponse = struct {
@@ -1236,9 +1237,9 @@ pub const Scope = struct {
     pub const Presentation = union(enum) {
         arguments: void,
         locals: void,
+        other: String,
         registers: void,
         returnValue: void,
-        other: String,
 
         pub fn jsonStringify(self: @This(), jw: anytype) !void {
             switch (self) { // do not include the event name
@@ -1305,9 +1306,9 @@ pub const VariablePresentationHint = struct {
 
 ///type SteppingGranularity = 'statement' | 'line' | 'instruction'
 pub const SteppingGranularity = enum {
-    statement,
-    line,
     instruction,
+    line,
+    statement,
 };
 
 ///  A `StepInTarget` can be used in the `stepIn` request and determines into which single target the `stepIn` request should step.
@@ -1375,25 +1376,25 @@ pub const CompletionItem = struct {
 
 ///  Some predefined types for the CompletionItem. Please note that not all clients have specific icons for all of them.
 pub const CompletionItemType = enum {
-    method,
-    function,
-    constructor,
-    field,
-    variable,
+    @"enum",
     class,
+    color,
+    constructor,
+    customcolor,
+    field,
+    file,
+    function,
     interface,
+    keyword,
+    method,
     module,
     property,
-    unit,
-    value,
-    @"enum",
-    keyword,
+    reference,
     snippet,
     text,
-    color,
-    file,
-    reference,
-    customcolor,
+    unit,
+    value,
+    variable,
 };
 
 ///  Names of checksum algorithms that may be supported by a debug adapter.
@@ -1449,8 +1450,8 @@ pub const ExceptionOptions = struct {
 
 //type ExceptionBreakMode = 'never' | 'always' | 'unhandled' | 'userUnhandled'
 pub const ExceptionBreakMode = enum {
-    never,
     always,
+    never,
     unhandled,
     userUnhandled,
 };
@@ -1480,7 +1481,7 @@ pub const ExceptionDetails = struct {
 
 pub fn TwoPackedNumbers(T: type) type {
     return extern struct {
-        pub const Base = T;
+        pub const base = T;
         impl: T,
 
         pub fn second(self: @This()) T {

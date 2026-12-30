@@ -7,10 +7,10 @@
 // MIT + No Capture License (MITNC-1.1). See LICENSE.md for details.
 
 const std = @import("std");
-const gl = @import("gl");
-const options = @import("options");
 const builtin = @import("builtin");
 const common = @import("common");
+const gl = @import("gl");
+const options = @import("options");
 const log = common.log;
 const c = @import("c_sys");
 const gl_backend = @import("../backends/gl.zig");
@@ -27,7 +27,7 @@ const DynLib = if (builtin.os.tag == .windows)
 else if (builtin.link_libc)
     std.DynLib
 else
-    common.C.DlDynLib(@ptrCast(&dlopen));
+    common.c_api.DlDynLib(@ptrCast(&dlopen));
 
 // TODO multi-context
 // TODO wasm
@@ -235,7 +235,7 @@ pub const GlBackend = GlBackendUnion();
 
 var reported_process_name = false;
 /// used for renaming libraries on Windows
-var renamed_libs = std.ArrayListUnmanaged(String).empty;
+var renamed_libs = std.ArrayList(String).empty;
 pub var ignored = false;
 pub fn checkIgnoredProcess() void {
     var ignored_this = false;
@@ -291,14 +291,14 @@ const INTERPOSE = if (builtin.os.tag != .windows) extern struct {
     fn dlopen(name: ?[*:0]u8, mode: c_int) callconv(.c) ?*const anyopaque {
         // Check for initialization
         if (APIs.originalDlopen == null) {
-            if (common.C.dlsym) |dlsym_found|
+            if (common.c_api.dlsym) |dlsym_found|
                 APIs.originalDlopen = @ptrCast(@alignCast(dlsym_found(c.RTLD_NEXT, "dlopen")))
             else {
                 log.err("Didn't link to dlsym", .{});
                 return null;
             }
             if (APIs.originalDlopen == null) {
-                log.err("Failed to find original dlopen: {?s}", .{common.C.dlerror()});
+                log.err("Failed to find original dlopen: {?s}", .{common.c_api.dlerror()});
             }
 
             if (!common.initialized) {
@@ -315,13 +315,13 @@ const INTERPOSE = if (builtin.os.tag != .windows) extern struct {
                 name_span[name_span.len - 1] = 0; // kindly replace with sentinel
                 const result = APIs.originalDlopen.?(name, mode);
                 if (result == null) {
-                    log.debug("Failed original dlopen {?s}: {?s}", .{ name, common.C.dlerror() });
+                    log.debug("Failed original dlopen {?s}: {?s}", .{ name, common.c_api.dlerror() });
                 }
                 return result;
             }
             if (!ignored) inline for (_platform_gl_libs) |lib| {
                 for (lib.names) |lib_name| {
-                    if (std.mem.startsWith(u8, name_span, std.fs.path.basename(lib_name))) {
+                    if (std.mem.startsWith(u8, name_span, std.Io.Dir.path.basename(lib_name))) {
                         log.debug("Intercepting dlopen for API {s}", .{name_span});
                         return APIs.originalDlopen.?(@ptrCast(options.deshaderLibName ++ &[_]u8{0}), mode);
                     }
@@ -330,7 +330,7 @@ const INTERPOSE = if (builtin.os.tag != .windows) extern struct {
         }
         const result = APIs.originalDlopen.?(name, mode);
         if (result == null) {
-            log.debug("Failed ignored dlopen {?s}: {?s}", .{ name, common.C.dlerror() });
+            log.debug("Failed ignored dlopen {?s}: {?s}", .{ name, common.c_api.dlerror() });
         }
         return result;
     }
@@ -428,7 +428,7 @@ pub fn loadGlLib() !void {
     const substitute_name = common.env.get(common.env_prefix ++ "SUBSTITUTE_LOADER");
     if (substitute_name != null) {
         // zlinter-disable field_naming - The enum is used for string matching, so the names are intentionally not camelCase
-        const substitute_options = enum { yes, @"1", true, other };
+        const substitute_options = enum { @"1", other, true, yes };
         switch (std.meta.stringToEnum(substitute_options, substitute_name.?) orelse .other) {
             .yes, .@"1", .true => {
                 inline for (_platform_gl_libs) |lib| {
@@ -451,7 +451,7 @@ pub fn loadGlLib() !void {
                 common.allocator,
                 u8,
                 if (specified_library_root) |root|
-                    &.{ common.noTrailingSlash(root), std.fs.path.sep_str, std.fs.path.basename(lib_name), "?" }
+                    &.{ common.noTrailingSlash(root), std.Io.Dir.path.sep_str, std.Io.Dir.path.basename(lib_name), "?" }
                 else
                     &.{ lib_name, "?" },
             );
@@ -496,7 +496,7 @@ pub fn loadGlLib() !void {
                 }
             } else |err| {
                 if (builtin.os.tag == .linux) {
-                    const err_to_print = common.C.dlerror();
+                    const err_to_print = common.c_api.dlerror();
                     if (err_to_print != null) {
                         log.debug("Failed to open {s}: {s}", .{ full_lib_name, err_to_print.? });
                     } else {
@@ -515,10 +515,10 @@ fn loadNotDeshaderLibrary(original_name: []const u8) !DynLib {
     if (builtin.os.tag == .windows and common.env.get("WINELOADER") == null and blk: {
         const this_name = try common.selfDllPathAlloc(common.allocator, "");
         defer common.allocator.free(this_name);
-        break :blk std.ascii.eqlIgnoreCase(std.fs.path.basename(this_name), std.fs.path.basename(original_name));
+        break :blk std.ascii.eqlIgnoreCase(std.Io.Dir.path.basename(this_name), std.Io.Dir.path.basename(original_name));
     }) {
         // The original dll must be firstly renamed to prevent recursive hooking
-        const renamed_name = try std.mem.concat(common.allocator, u8, &.{ "original.", std.fs.path.basename(original_name) });
+        const renamed_name = try std.mem.concat(common.allocator, u8, &.{ "original.", std.Io.Dir.path.basename(original_name) });
         try renamed_libs.append(common.allocator, renamed_name);
         try common.symlinkOrCopy(std.Io.Dir.cwd(), original_name, renamed_name);
         return DynLib.open(renamed_name);
@@ -546,7 +546,7 @@ pub fn deinit() void {
 //
 // Gpahics API procedure loaders interception
 //
-pub fn LoaderInterceptor(comptime interface: type, comptime loader: String) type {
+pub fn LoaderInterceptor(interface: type, comptime loader: String) type {
     return struct {
         /// Generic loader interception function
         pub fn loaderReplacement(procedure: CString) callconv(.c) ?gl.PROC {

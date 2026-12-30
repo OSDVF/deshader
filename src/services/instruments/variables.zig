@@ -9,14 +9,14 @@
 //! Variables "watching" implementation
 const std = @import("std");
 
-const analyzer = @import("glsl_analyzer");
 const log = @import("common").log;
-const debug = @import("../debug.zig");
+const analyzer = @import("glsl_analyzer");
 const decls = @import("../../declarations.zig");
-const frontend = @import("../frontend.zig");
-const PivotThread = @import("pivot_thread.zig");
+const debug = @import("../debug.zig");
+const Frontend = @import("../frontend.zig");
 const Processor = @import("../processor.zig");
 const sema = @import("../sema.zig");
+const PivotThread = @import("pivot_thread.zig");
 const Step = @import("step.zig");
 
 const String = []const u8;
@@ -45,10 +45,10 @@ pub const Controls = struct {
     filter: std.StringHashMapUnmanaged(void) = .empty,
     /// A list of global step IDs at which the variables dump is requested. Muse be kept in sync with `dump_counters`.
     /// Should have at maximum `max_frames` elements. Is applied in the `instrument` phase.
-    dump_steps: std.AutoArrayHashMapUnmanaged(Step.T, void) = .empty,
+    dump_steps: std.array_hash_map.Auto(Step.T, void) = .empty,
     /// A list of step counter values at which the variables dump is requested. Must be kept in sync with `dump_steps`.
     /// Should have at maximum `max_frames` elements. Meant to be applied as uniform variable (array of uints).
-    dump_counters: std.AutoArrayHashMapUnmanaged(Step.T, void) = .empty,
+    dump_counters: std.array_hash_map.Auto(Step.T, void) = .empty,
     storage_size: usize = default_max_size,
 
     pub fn frameIndex(self: *@This(), frame: debug.StackFrame.Id) ?usize {
@@ -82,7 +82,7 @@ pub const Scratch = struct {
 pub const Responses = struct {
     // TODO precompute all the possible scopes once and reuse them?
     /// Variable scopes and smybols list corresponding to `Controls.dump_steps` and `Controls.dump_counters`
-    dump: std.ArrayListUnmanaged(FunctionSnapshot) = .empty,
+    dump: std.ArrayList(FunctionSnapshot) = .empty,
     /// Did all the variables fit into the storage or would it overflow
     fit: bool = true,
     /// The real storage available for variable readings per shader thread
@@ -94,7 +94,7 @@ pub const Responses = struct {
 
 /// Full snapshot of all variables visible from a certain point in a function.
 /// The scopes are sorted bottom-up from the most nested one to the top-most one.
-pub const FunctionSnapshot = std.ArrayListUnmanaged(sema.Scope.Snapshot);
+pub const FunctionSnapshot = std.ArrayList(sema.Scope.Snapshot);
 
 /// Index into the global hit indication storage for the current thread
 const BufferIndexer = struct {
@@ -332,7 +332,7 @@ fn writeVariable(
 }
 
 pub fn deinitStage(stage: *decls.types.Stage) anyerror!void {
-    const s = frontend.Shader.Stage.fromOpaque(stage);
+    const s = Frontend.Shader.Stage.fromOpaque(stage);
     if (s.state) |state| {
         if (state.channels.getControl(*Controls, id)) |c| {
             s.allocator.destroy(c);
@@ -369,7 +369,7 @@ pub fn finally(processor: *Processor) anyerror!void {
         if (function_snapshot.items.len > 0) {
             const a = processor.arena.allocator();
             // does not need to be deinited when using processor arena
-            var command = std.ArrayListUnmanaged(u8).empty;
+            var command = std.ArrayList(u8).empty;
             var command_writer: std.Io.Writer.Allocating = .fromArrayList(a, &command);
             const writer = &command_writer.writer;
 
@@ -475,7 +475,7 @@ fn isProgramWide(processor: *Processor) bool {
 pub fn setup(processor: *Processor) anyerror!void {
     const stor = try processor.addStorage(
         id,
-        .PreferBuffer,
+        .prefer_buffer,
         interface_format,
         if (processor.parsed.version >= 440 and processor.config.stage_type.isFragment())
             if (processor.outChannel(Step.id)) |s| s.location else null
@@ -545,7 +545,7 @@ pub fn setup(processor: *Processor) anyerror!void {
                     defer i += 1;
                     const another_stor = try processor.addStorage(
                         another + i,
-                        .PreferBuffer,
+                        .prefer_buffer,
                         interface_format,
                         null,
                         null,
@@ -586,8 +586,8 @@ pub fn setup(processor: *Processor) anyerror!void {
 
 /// External API for retrieving currently captured scopes
 pub fn scopes(channels: *Processor.ProgramChannels, allocator: std.mem.Allocator, frame: debug.StackFrame.Id) ![]const debug.Scope {
-    const c = controls(channels) orelse return frontend.Error.NoInstrumentation;
-    const r = responses(channels) orelse return frontend.Error.NoInstrumentation;
+    const c = controls(channels) orelse return Frontend.Error.NoInstrumentation;
+    const r = responses(channels) orelse return Frontend.Error.NoInstrumentation;
 
     const index = c.frameIndex(frame) orelse return &.{};
 
@@ -598,7 +598,7 @@ pub fn scopes(channels: *Processor.ProgramChannels, allocator: std.mem.Allocator
 
     const snapshot = r.dump.items[index];
 
-    var result = std.ArrayListUnmanaged(debug.Scope).empty;
+    var result = std.ArrayList(debug.Scope).empty;
     for (snapshot.items, 0..) |scope, scope_i| {
         try result.append(allocator, .{ // TODO parent function scopes
             .name = "Locals",
@@ -612,14 +612,14 @@ pub fn scopes(channels: *Processor.ProgramChannels, allocator: std.mem.Allocator
     return result.toOwnedSlice(allocator);
 }
 
-pub fn variables(allocator: std.mem.Allocator, shader: frontend.Running.Locator, scope: debug.Scope.VariablesReference) ![]const debug.Variable {
+pub fn variables(allocator: std.mem.Allocator, shader: Frontend.Running.Locator, scope: debug.Scope.VariablesReference) ![]const debug.Variable {
     const service = try shader.service();
 
-    const stage = service.Shaders.all.get(shader.stage()) orelse return frontend.Error.NoInstrumentation;
-    const state = &(stage.program.?.state orelse return frontend.Error.NoInstrumentation);
+    const stage = service.Shaders.all.get(shader.stage()) orelse return Frontend.Error.NoInstrumentation;
+    const state = &(stage.program.?.state orelse return Frontend.Error.NoInstrumentation);
 
-    const c = controls(&state.channels) orelse return frontend.Error.NoInstrumentation;
-    const r = responses(&stage.program.?.state.?.channels) orelse return frontend.Error.NoInstrumentation;
+    const c = controls(&state.channels) orelse return Frontend.Error.NoInstrumentation;
+    const r = responses(&stage.program.?.state.?.channels) orelse return Frontend.Error.NoInstrumentation;
 
     service.user_action = true;
 
@@ -633,14 +633,14 @@ pub fn variables(allocator: std.mem.Allocator, shader: frontend.Running.Locator,
         return &.{};
     }
 
-    var result = std.ArrayListUnmanaged(debug.Variable).empty;
+    var result = std.ArrayList(debug.Variable).empty;
     const snapshot = r.dump.items[index];
     const s_scope = snapshot.items[scope.second()];
 
     for (s_scope.filtered.keys(), s_scope.filtered.values()) |name, t| {
         try result.append(allocator, .{
             .name = name,
-            .type = try std.fmt.allocPrint(allocator, "{}", .{t}),
+            .type = try allocator.print("{}", .{t}),
             .value = "",
             .variablesReference = 0,
         });

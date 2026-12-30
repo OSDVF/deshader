@@ -1,19 +1,19 @@
-const builtin = @import("builtin");
 const std = @import("std");
-const log = @import("log.zig").DeshaderLog;
+const builtin = @import("builtin");
+const log = @import("log.zig").deshader_log;
 
 /// Event bus / Event queue.
 ///
 /// When `Async` is true, events are queued will wait to be processed by `processQueue`.
 /// Otherwise, events are processed immediately by all listeners.
-pub fn EventDispatcher(comptime Event: type, comptime Async: bool) type {
+pub fn EventDispatcher(Event: type, comptime Async: bool) type {
     return struct {
         allocator: std.mem.Allocator,
-        listeners: std.ArrayListUnmanaged(struct { listener: *const GenericListener, context: ?*anyopaque }) = .empty,
-        queue: if (Async) std.ArrayListUnmanaged(struct {
+        listeners: std.ArrayList(struct { listener: *const GenericListener, context: ?*anyopaque }) = .empty,
+        queue: if (Async) std.ArrayList(struct {
             event: Event,
             arena: std.heap.ArenaAllocator,
-            from: if (builtin.optimize == .debug) ?*std.builtin.StackTrace else void,
+            from: if (builtin.optimize == .debug) ?*std.lang.StackTrace else void,
         }) else void = if (Async) .empty,
 
         const Self = @This();

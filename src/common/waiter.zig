@@ -1,6 +1,6 @@
 const std = @import("std");
 const builtin = @import("builtin");
-const DEBUG = builtin.optimize == .debug;
+const debug_mode = builtin.optimize == .debug;
 // Waiter:
 //
 //                v---<-----<------O
@@ -12,12 +12,12 @@ const DEBUG = builtin.optimize == .debug;
 ///  and returns it to the requester.
 ///
 /// `Response` should be a union of all possible message outputs.
-pub fn Waiter(comptime Request: type, comptime Response: type) type {
+pub fn Waiter(Request: type, Response: type) type {
     return struct {
         eaten: std.Io.Condition = .init,
         eaten_mutex: std.Io.Mutex = .init,
         /// zlinter-disable-next-line no_unsafe_undefined - the default value should not be read
-        payload: Payload = .{ .Response = undefined },
+        payload: Payload = .{ .response = undefined },
 
         /// To be used by the producer when it wants to wait for a request
         requested: std.Io.Condition = .init,
@@ -26,15 +26,15 @@ pub fn Waiter(comptime Request: type, comptime Response: type) type {
         responded: std.Io.Condition = .init,
         responded_mutex: std.Io.Mutex = .init,
 
-        responding: if (DEBUG) bool else void = if (DEBUG) false else {
+        responding: if (debug_mode) bool else void = if (debug_mode) false else {
             // no response tracking in release builds
         },
 
         const Self = @This();
 
         const Payload = union(enum) {
-            Request: Request,
-            Response: Response,
+            request: Request,
+            response: Response,
         };
 
         /// To be called by the requester.
@@ -43,7 +43,7 @@ pub fn Waiter(comptime Request: type, comptime Response: type) type {
             {
                 self.requested_mutex.lockUncancelable(io);
                 defer self.requested_mutex.unlock(io);
-                self.payload = .{ .Request = req };
+                self.payload = .{ .request = req };
             }
             self.requested.signal(io);
 
@@ -53,7 +53,7 @@ pub fn Waiter(comptime Request: type, comptime Response: type) type {
                 error.Canceled => unreachable,
             };
             // Now the payload is filled with the response
-            return self.payload.Response;
+            return self.payload.response;
         }
 
         /// To be called by the requester.
@@ -67,17 +67,17 @@ pub fn Waiter(comptime Request: type, comptime Response: type) type {
         pub fn respond(self: *Self, io: std.Io, response: Response) void {
             {
                 self.responded_mutex.lockUncancelable(io);
-                if (DEBUG) {
+                if (debug_mode) {
                     if (self.responding) {
                         std.debug.panic("Multiple respond handler called at the same time", .{});
                     }
                 }
-                defer if (DEBUG) {
+                defer if (debug_mode) {
                     self.responding = false;
                 };
                 defer self.responded_mutex.unlock(io);
 
-                self.payload = .{ .Response = response };
+                self.payload = .{ .response = response };
             }
             self.responded.signal(io);
         }
@@ -98,14 +98,14 @@ pub fn Waiter(comptime Request: type, comptime Response: type) type {
             if (self.responded_mutex.tryLock()) {
                 self.responded_mutex.unlock(io);
                 return switch (self.payload) {
-                    .Request => |req| req,
+                    .request => |req| req,
                     else => null,
                 };
-            } else if (DEBUG and self.responding) {
+            } else if (debug_mode and self.responding) {
                 std.debug.panic("Bad synchronization in calling `requests` and `respond` functions.", .{});
             } else {
                 self.requested_mutex.lockUncancelable(io);
-                return self.payload.Request;
+                return self.payload.request;
             }
         }
     };

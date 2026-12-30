@@ -7,8 +7,8 @@
 // MIT + No Capture License (MITNC-1.1). See LICENSE.md for details.
 
 const std = @import("std");
-const log = @import("log.zig").DeshaderLog;
 const builtin = @import("builtin");
+const log = @import("log.zig").deshader_log;
 
 const c = @import("c_sys");
 
@@ -96,7 +96,7 @@ pub fn appendList(name: String, value: String) !void {
 
 pub fn appendListWith(name: String, value: String, separator: String) !void {
     const old = env.get(name);
-    const new = if (old) |o| try std.fmt.allocPrint(allocator, "{s}{s}{s}", .{ o, separator, value }) else value;
+    const new = if (old) |o| try allocator.print("{s}{s}{s}", .{ o, separator, value }) else value;
     defer if (old != null) allocator.free(new);
 
     set(name, new);

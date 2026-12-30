@@ -45,15 +45,15 @@ pub fn main(init: std.process.Init) !void {
     var root_dir = try std.Io.Dir.cwd().openDir(io, root, .{});
     defer root_dir.close(io);
 
-    const base = try std.fs.path.join(init.gpa, &.{ ".build", "vcpkg_installed", triplet, if (debug) "debug" else "" });
+    const base = try std.Io.Dir.path.join(init.gpa, &.{ ".build", "vcpkg_installed", triplet, if (debug) "debug" else "" });
     defer init.gpa.free(base);
 
-    const bin_path = try std.fs.path.join(init.gpa, &.{ base, "bin" });
+    const bin_path = try std.Io.Dir.path.join(init.gpa, &.{ base, "bin" });
     defer init.gpa.free(bin_path);
     doOnEachFileIf(io, root_dir, bin_path, hasLibPrefix, removeLibPrefix) catch |err| std.log.err("{}", .{err});
     doOnEachFileIf(io, root_dir, bin_path, hasWrongSuffix, renameSuffix) catch |err| std.log.err("{}", .{err});
 
-    const lib_path = try std.fs.path.join(init.gpa, &.{ base, "lib" });
+    const lib_path = try std.Io.Dir.path.join(init.gpa, &.{ base, "lib" });
     defer init.gpa.free(lib_path);
     doOnEachFileIf(io, root_dir, lib_path, hasWrongSuffix, renameSuffix) catch |err| std.log.err("{}", .{err});
 }
@@ -92,8 +92,8 @@ fn removeLibPrefix(io: std.Io, dir: std.Io.Dir, file: std.Io.Dir.Entry) void {
 }
 
 fn renameSuffix(io: std.Io, dir: std.Io.Dir, file: std.Io.Dir.Entry) void {
-    var buf: [std.fs.max_name_bytes]u8 = undefined;
-    const new_name = std.fmt.bufPrint(
+    var buf: [std.Io.Dir.max_name_bytes]u8 = undefined;
+    const new_name = std.mem.print(
         &buf,
         "{s}{s}lib",
         .{ file.name[0 .. file.name.len - 5], if (file.name[file.name.len - 6] == '.') "" else "." },

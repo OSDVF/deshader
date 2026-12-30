@@ -21,10 +21,10 @@
 // zlinter-disable require_doc_comment
 const std = @import("std");
 const builtin = @import("builtin");
-const analyzer = @import("glsl_analyzer");
 const common = @import("common");
+const analyzer = @import("glsl_analyzer");
 const decls = @import("../declarations.zig");
-const frontend = @import("frontend.zig");
+const Frontend = @import("frontend.zig");
 const log = common.log;
 const sema = @import("sema.zig");
 
@@ -49,7 +49,7 @@ pub const Parsed = struct {
     diagnostics: []const analyzer.parse.Diagnostic,
 
     /// Maps function names to the list of their calls sorted ascending by position in the code
-    calls: std.StringHashMapUnmanaged(std.AutoArrayHashMapUnmanaged(NodeId, void)),
+    calls: std.StringHashMapUnmanaged(std.array_hash_map.Auto(NodeId, void)),
     /// GLSL version
     version: u16,
     /// Is this an OpenGL ES shader?
@@ -75,7 +75,7 @@ pub const Parsed = struct {
 
         var ignored: std.ArrayList(analyzer.parse.Token) = .empty;
 
-        var calls = std.StringHashMapUnmanaged(std.AutoArrayHashMapUnmanaged(NodeId, void)).empty;
+        var calls = std.StringHashMapUnmanaged(std.array_hash_map.Auto(NodeId, void)).empty;
         errdefer {
             var it = calls.valueIterator();
             while (it.next()) |v| {
@@ -160,7 +160,7 @@ pub const Instrument = struct {
         result: ?*const decls.instrumentation.Expression,
         context: *TraverseContext,
     ) anyerror!void,
-    preprocess: ?*const fn (processor: *Processor, source_parts: []*frontend.Shader.SourcePart, result: *std.ArrayListUnmanaged(u8)) anyerror!void,
+    preprocess: ?*const fn (processor: *Processor, source_parts: []*Frontend.Shader.SourcePart, result: *std.ArrayList(u8)) anyerror!void,
     /// Called when a new instrumentation is created for a program that has been already instrumented
     renewProgram: ?*const fn (state: *decls.instrumentation.Program) anyerror!void,
     /// Called when a new instrumentation is created for a stage that has been already instrumented
@@ -173,9 +173,9 @@ pub const Instrument = struct {
 // TODO create Channels mixin
 /// Physically are the channels always stored in one of program's stage's `StageChannels` and thes maps inside this struct contains references only.
 pub const ProgramChannels = struct {
-    out: std.AutoArrayHashMapUnmanaged(u64, *Processor.OutputStorage) = .empty,
-    controls: std.AutoArrayHashMapUnmanaged(u64, *anyopaque) = .empty,
-    responses: std.AutoArrayHashMapUnmanaged(u64, *anyopaque) = .empty,
+    out: std.array_hash_map.Auto(u64, *Processor.OutputStorage) = .empty,
+    controls: std.array_hash_map.Auto(u64, *anyopaque) = .empty,
+    responses: std.array_hash_map.Auto(u64, *anyopaque) = .empty,
 
     pub fn getControl(self: @This(), T: type, id: u64) ?T {
         return if (self.controls.get(id)) |p| @ptrCast(@alignCast(p)) else null;
@@ -202,13 +202,13 @@ pub const ProgramChannels = struct {
 pub const StageChannels = struct {
     /// Filled with storages created by the individual instruments
     /// Do not access this from instruments directly. Use `Processor.outChannel` instead.
-    out: std.AutoArrayHashMapUnmanaged(u64, *OutputStorage) = .empty,
+    out: std.array_hash_map.Auto(u64, *OutputStorage) = .empty,
     /// Filled with control variables created by the individual instruments (e.g. desired step). Will survive re-instrumentation.
-    controls: std.AutoArrayHashMapUnmanaged(u64, *anyopaque) = .empty,
+    controls: std.array_hash_map.Auto(u64, *anyopaque) = .empty,
     /// Provided for storing `result` variables from the platform backend instrument clients (e.g. reached step). Will survive re-instrumentation.
-    responses: std.AutoArrayHashMapUnmanaged(u64, *anyopaque) = .empty,
+    responses: std.array_hash_map.Auto(u64, *anyopaque) = .empty,
 
-    diagnostics: std.ArrayListUnmanaged(struct {
+    diagnostics: std.ArrayList(struct {
         d: analyzer.parse.Diagnostic,
         free: bool = false,
     }) = .empty,
@@ -275,7 +275,7 @@ pub const Config = struct {
         /// Not really a support flag, but an option for the preprocessor to not include any source file multiple times.
         all_once: bool,
 
-        pub const Format = enum { md, json };
+        pub const Format = enum { json, md };
 
         pub fn formatMd(self: @This(), writer: *std.Io.Writer) std.Io.Writer.Error!void {
             // Markdown table
@@ -313,7 +313,7 @@ pub const Config = struct {
     /// Program-wide channels, shared between all shader stages. The out channels should be only Buffers
     program: *ProgramChannels,
     instruments_any: []const Instrument,
-    instruments_scoped: std.EnumMap(analyzer.parse.Tag, std.ArrayListUnmanaged(Instrument)),
+    instruments_scoped: std.EnumMap(analyzer.parse.Tag, std.ArrayList(Instrument)),
     max_buffers: usize,
     max_interface: usize,
     stage_type: decls.shaders.StageType,
@@ -323,13 +323,13 @@ pub const Config = struct {
     stage: *StageChannels,
     stage_order: StageOrder,
     /// Program-wide
-    uniform_locations: *std.ArrayListUnmanaged(String), //will be filled by the instrumentation routine
+    uniform_locations: *std.ArrayList(String), //will be filled by the instrumentation routine
     /// Program-wide
     uniform_names: *std.StringHashMapUnmanaged(usize), //inverse to uniform_locations
     /// Program-wide
-    used_buffers: *std.ArrayListUnmanaged(usize),
+    used_buffers: *std.ArrayList(usize),
     /// Stage-specific
-    used_interface: *std.ArrayListUnmanaged(usize), //TODO should be populated based on GLSL reflection
+    used_interface: *std.ArrayList(usize), //TODO should be populated based on GLSL reflection
 };
 
 config: Config,
@@ -361,7 +361,7 @@ vulkan: bool = false,
 parsed: Parsed = undefined,
 // zlinter-disable-next-line no_unsafe_undefined - assigned in setup()
 rand: std.Random.DefaultPrng = undefined,
-scratch: std.AutoArrayHashMapUnmanaged(Instrument.ID, *anyopaque) = .empty,
+scratch: std.array_hash_map.Auto(Instrument.ID, *anyopaque) = .empty,
 
 /// Maps offsets in file to the inserted instrumented code fragments (sorted)
 /// Both the key and the value are stored as Treap's Key (a bit confusing)
@@ -389,7 +389,7 @@ pub fn deinit(self: *@This()) void {
     self.arena.deinit();
 }
 
-fn findDirectParent(tag: analyzer.parse.Tag, tree: analyzer.parse.Tree, node: NodeId, comptime extractor: type) ?extractor {
+fn findDirectParent(tag: analyzer.parse.Tag, tree: analyzer.parse.Tree, node: NodeId, extractor: type) ?extractor {
     const parent = tree.parent(node) orelse return null;
     if (tree.tag(parent) == tag) {
         return extractor.extract(tree, parent);
@@ -575,11 +575,11 @@ pub fn setup(self: *@This()) !void {
                                                         // keyword_layout, (, assignment, )
                                                         const identifier = assignment.get(.identifier, tree) orelse continue;
                                                         // identifier, =, number
-                                                        const identifier_type = enum {
+                                                        const IdentifierType = enum {
                                                             index,
                                                             location,
                                                         };
-                                                        const i_t = std.meta.stringToEnum(identifier_type, identifier.text(source, tree));
+                                                        const i_t = std.meta.stringToEnum(IdentifierType, identifier.text(source, tree));
                                                         if (i_t) |i_t_val| {
                                                             switch (i_t_val) {
                                                                 .index => {
@@ -598,7 +598,7 @@ pub fn setup(self: *@This()) !void {
                                                     .other => |other| {
                                                         if (std.mem.eql(u8, tree.nodeSpan(other.getNode()).text(source), "local_size_variable")) {
                                                             for (self.parsed.ignored) |i| {
-                                                                if (std.mem.indexOf(
+                                                                if (std.mem.find(
                                                                     u8,
                                                                     i.text(self.config.source),
                                                                     "ARB_compute_variable_group_size",
@@ -757,7 +757,7 @@ pub fn declareThreadId(self: *@This()) !void {
     }
 }
 
-const StoragePreference = enum { Buffer, Interface, PreferBuffer, PreferInterface };
+const StoragePreference = enum { buffer, interface, prefer_buffer, prefer_interface };
 
 /// Creates a storage slot description for the stage's output interface (XFB / FB) (or program-wide for buffers), and also adds it to result channel
 /// collection. If the result channel is a buffer and the program already has a buffer with the same `id`, the existing buffer will be **reused**.
@@ -777,14 +777,14 @@ pub fn addStorage(
     component: ?usize,
 ) !*OutputStorage {
     const value = try switch (preference) {
-        .Buffer => if (self.config.program.out.get(id)) |existing| return existing else OutputStorage.nextBuffer(&self.config),
-        .PreferBuffer => if (self.config.program.out.get(id)) |existing|
+        .buffer => if (self.config.program.out.get(id)) |existing| return existing else OutputStorage.nextBuffer(&self.config),
+        .prefer_buffer => if (self.config.program.out.get(id)) |existing|
             return existing
         else
             OutputStorage.nextPreferBuffer(&self.config, format, fit_into_component, component),
 
-        .Interface => OutputStorage.nextInterface(&self.config, format, fit_into_component, component),
-        .PreferInterface => OutputStorage.nextInterface(&self.config, format, fit_into_component, component) catch
+        .interface => OutputStorage.nextInterface(&self.config, format, fit_into_component, component),
+        .prefer_interface => OutputStorage.nextInterface(&self.config, format, fit_into_component, component) catch
             if (self.config.program.out.get(id)) |existing| return existing else OutputStorage.nextBuffer(&self.config),
     };
 
@@ -822,8 +822,8 @@ fn varImpl(
     id: u64,
     T: type,
     default: ?T,
-    source: *std.AutoArrayHashMapUnmanaged(u64, *anyopaque),
-    program_source: ?*std.AutoArrayHashMapUnmanaged(u64, *anyopaque),
+    source: *std.array_hash_map.Auto(u64, *anyopaque),
+    program_source: ?*std.array_hash_map.Auto(u64, *anyopaque),
 ) !VarResult(T) {
     if (program_source) |ps| {
         const global = try ps.getOrPut(self.config.allocator, id);
@@ -877,12 +877,12 @@ pub fn responseVar(self: *@This(), id: u64, T: type, program_wide: bool, default
 
 /// Shorthand for `std.fmt.allocPrint` with `Processor`'s arena allocator (so it doesn't want to be freed individually)
 pub fn print(self: *@This(), comptime fmt: String, args: anytype) !String {
-    return std.fmt.allocPrint(self.arena.allocator(), fmt, args);
+    return self.arena.allocator().print(fmt, args);
 }
 
 /// Shorthand for `std.fmt.allocPrintZ` with `Processor`'s arena allocator (so it doesn't want to be freed individually)
 pub fn printZ(self: *@This(), comptime fmt: String, args: anytype) !ZString {
-    return std.fmt.allocPrintSentinel(self.arena.allocator(), fmt, args, 0);
+    return self.arena.allocator().printSentinel(fmt, args, 0);
 }
 
 /// Stores the information about
@@ -1012,7 +1012,7 @@ pub fn extractParameters(
     const allocator = self.arena.allocator();
 
     const parameters_count = parameters.items.length();
-    var params = std.ArrayListUnmanaged(sema.Symbol.Type).empty;
+    var params = std.ArrayList(sema.Symbol.Type).empty;
     errdefer params.deinit(allocator);
     try params.ensureTotalCapacity(allocator, parameters_count);
 
@@ -1152,7 +1152,7 @@ fn processInstrumentsImpl(
         if (!processed.contains(instrument.id)) {
             _ = try processed.getOrPut(self.config.allocator, instrument.id);
             if (instrument.dependencies) |deps| {
-                var deps_array = std.ArrayListUnmanaged(Processor.Instrument).empty;
+                var deps_array = std.ArrayList(Processor.Instrument).empty;
                 defer deps_array.deinit(self.config.allocator);
 
                 for (deps) |dep| {
@@ -1214,9 +1214,9 @@ const BlockOrStatement = union(enum) {
     pub const getNode = extractor.getNode;
     pub const match = extractor.match;
     pub const tryExtract = extractor.extractor.tryExtract;
+    block: analyzer.syntax.Block,
 
     statement: analyzer.syntax.Statement,
-    block: analyzer.syntax.Block,
 };
 
 // zlinter-disable declaration_naming - Extractors are TitleCase
@@ -1446,7 +1446,7 @@ fn resolveNode(self: *@This(), node: NodeId, context: *TraverseContext, do_instr
             const arguments = call.get(.arguments, tree);
 
             var first_arg: ?sema.Symbol.Content = null;
-            var argument_types = std.ArrayListUnmanaged(sema.Symbol.Type).empty;
+            var argument_types = std.ArrayList(sema.Symbol.Type).empty;
             defer argument_types.deinit(self.config.allocator);
 
             if (arguments) |args| {
@@ -1742,9 +1742,9 @@ pub fn apply(self: *@This()) !?ZString {
 fn addDiagnostic(
     self: *@This(),
     value: anytype,
-    source: ?std.builtin.SourceLocation,
+    source: ?std.lang.SourceLocation,
     span: ?analyzer.parse.Span,
-    trace: ?*std.builtin.StackTrace,
+    trace: ?*std.lang.StackTrace,
 ) std.mem.Allocator.Error!switch (@typeInfo(@TypeOf(value))) {
     .error_union => |err_un| ?err_un.payload,
     else => void,
@@ -1911,13 +1911,13 @@ pub const Inserts = struct {
         };
     }
 
-    pub fn applyTo(self: *@This(), source: String, allocator: std.mem.Allocator) !?std.ArrayListUnmanaged(u8) {
+    pub fn applyTo(self: *@This(), source: String, allocator: std.mem.Allocator) !?std.ArrayList(u8) {
         return self.applyToOffseted(source, 0, allocator);
     }
 
     /// Apply the inserts to the source code which has cut the first `offset` characters. Useful when processing only a part of the source code.
-    pub fn applyToOffseted(self: *@This(), source: String, offset: usize, allocator: std.mem.Allocator) !?std.ArrayListUnmanaged(u8) {
-        var result = try std.ArrayListUnmanaged(u8).initCapacity(allocator, source.len + 1);
+    pub fn applyToOffseted(self: *@This(), source: String, offset: usize, allocator: std.mem.Allocator) !?std.ArrayList(u8) {
+        var result = try std.ArrayList(u8).initCapacity(allocator, source.len + 1);
 
         var it = self.inserts.inorderIterator(); //Why can't I iterate on const Treap?
         if (it.current == null) {

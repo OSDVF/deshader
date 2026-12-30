@@ -24,18 +24,18 @@
 //! Uses GLSLang for preprocessing
 
 const std = @import("std");
-const analyzer = @import("glsl_analyzer");
 const argsm = @import("args");
+const analyzer = @import("glsl_analyzer");
 
 const common = @import("common");
 const log = common.log;
-const declarations = @import("../declarations.zig");
-const instruments = @import("instruments.zig");
-const storage = @import("storage.zig");
-const debug = @import("debug.zig");
 const commands = @import("../commands.zig");
-const Processor = @import("processor.zig");
 const ArrayBufMap = @import("../common/array_buf_map.zig").ArrayBufMap;
+const declarations = @import("../declarations.zig");
+const debug = @import("debug.zig");
+const instruments = @import("instruments.zig");
+const Processor = @import("processor.zig");
+const storage = @import("storage.zig");
 
 const glslang = @import("c_glslang");
 
@@ -47,7 +47,7 @@ const Storage = storage.Storage;
 const Tag = storage.Tag;
 // each stage can have multiple source parts
 /// Ordered by the order in the graphics pipeline
-const StagesRefMap = std.AutoArrayHashMapUnmanaged(Shader.Stage.Ref, *Shader.Stage);
+const StagesRefMap = std.array_hash_map.Auto(Shader.Stage.Ref, *Shader.Stage);
 
 /// `#pragma deshader` specifications. `#pragma deshader` arguments are passed like command-line parameters
 /// e.g. separated by spaces. To pass an argument with spaces, enclose it in double quotes.
@@ -108,7 +108,7 @@ user_action: bool = false,
 
 /// IDs of shader, indexes of part, IDs of stops that were not yet sent to the debug adapter.
 /// Free for usage by external code (e.g. gl_shaders module)
-dirty_breakpoints: std.ArrayListUnmanaged(struct { Shader.Stage.Ref, usize, usize }) = .empty,
+dirty_breakpoints: std.ArrayList(struct { Shader.Stage.Ref, usize, usize }) = .empty,
 /// Opaque backend-specific context. Identifies the service uniquely.
 context: *const BackendContext,
 /// Human-friendly name of this service/context. Also a unique identifier.
@@ -128,9 +128,9 @@ Programs: Shader.Program.StorageT,
 allocator: std.mem.Allocator,
 /// Async event queue. Should be processed by the drawing thread.
 events: common.EventDispatcher(ResourceLocator.TagEvent, true),
-instruments_any: std.ArrayListUnmanaged(Processor.Instrument) = .empty,
-instruments_scoped: std.ArrayListUnmanaged(Processor.Instrument) = .empty,
-instrument_clients: std.ArrayListUnmanaged(declarations.instrumentation.InstrumentClient) = .empty,
+instruments_any: std.ArrayList(Processor.Instrument) = .empty,
+instruments_scoped: std.ArrayList(Processor.Instrument) = .empty,
+instrument_clients: std.ArrayList(declarations.instrumentation.InstrumentClient) = .empty,
 revert_requested: bool = false, // set by the command listener thread, read by the drawing thread
 /// Instrumentation and debugging state cache for each shader stage of each instrumented program
 state: std.AutoHashMapUnmanaged(Shader.Stage.Ref, Shader.Stage.State) = .empty,
@@ -205,7 +205,7 @@ pub fn getOrAddService(context: *const BackendContext, allocator: std.mem.Alloca
 
     const thr_name = try common.process.getSelfThreadName(common.io, allocator);
     defer allocator.free(thr_name);
-    const name = try std.fmt.allocPrint(allocator, "{s}-{d}", .{ thr_name, services.count() });
+    const name = try allocator.print("{s}-{d}", .{ thr_name, services.count() });
     try services_by_name.put(allocator, name, new);
 
     new.* = Service{
@@ -238,14 +238,14 @@ pub fn addInstrumentClient(self: *Service, i: declarations.instrumentation.Instr
 
 fn programTagEvent(self: *Service, event: Shader.Program.StorageT.StoredTag.Event, _: std.mem.Allocator) anyerror!void {
     var arena = std.heap.ArenaAllocator.init(self.allocator);
-    const name = try std.fmt.allocPrint(arena.allocator(), "{}", .{event.tag});
+    const name = try arena.allocator().print("{}", .{event.tag});
     try self.events.dispatchAsync(ResourceLocator.TagEvent{
         .action = event.action,
         .locator = ResourceLocator{ .programs = storage.Locator(Shader.Program).Nesting(Shader.SourcePart){
             .name = .{
                 .tagged = name,
             },
-            .fullPath = name,
+            .full_path = name,
             .nested = .tagged_root,
         } },
         .ref = @backingInt(event.tag.target.ref),
@@ -258,7 +258,7 @@ fn shaderTagEvent(
     _: std.mem.Allocator,
 ) anyerror!void {
     var arena = std.heap.ArenaAllocator.init(self.allocator);
-    const name = try std.fmt.allocPrint(arena.allocator(), "{}", .{event.tag});
+    const name = try arena.allocator().print("{}", .{event.tag});
     try self.events.dispatchAsync(ResourceLocator.TagEvent{
         .action = event.action,
         .locator = ResourceLocator{ .sources = storage.Locator(Shader.SourcePart){
@@ -356,7 +356,7 @@ pub fn unlockServices() void {
 pub const VirtualDir = union(enum) {
     pub const ProgramDir = *Shader.Program.StorageT.StoredDir;
     pub const ShaderDir = *Shader.Stage.StorageT.StoredDir;
-    pub const Set = std.AutoArrayHashMapUnmanaged(VirtualDir, void);
+    pub const Set = std.array_hash_map.Auto(VirtualDir, void);
 
     Program: ProgramDir,
     Shader: ShaderDir,
@@ -393,7 +393,7 @@ pub const ServiceLocator = struct {
     ///
     /// Returns `null` for root
     pub fn parse(path: String) !?ServiceLocator {
-        var it = std.fs.path.ComponentIterator(.posix, u8).init(path);
+        var it = std.Io.Dir.path.ComponentIterator(.posix, u8).init(path);
         if (it.first()) |service_compound| {
             if (services_by_name.get(service_compound.name)) |service| {
                 if (it.peekNext()) |_| {
@@ -478,7 +478,7 @@ pub const ResourceLocator = union(enum) {
 
     pub fn name(self: @This()) ?String {
         return switch (self) {
-            .programs => |p| p.fullPath,
+            .programs => |p| p.full_path,
             .sources => |s| switch (s.name) {
                 .tagged => |t| t,
                 else => null,
@@ -560,7 +560,7 @@ pub fn mapPhysicalToVirtual(service: *@This(), physical: String, virtual: Resour
 /// Actually checks if the path exists in real filesystem
 pub fn resolvePhysicalByVirtual(service: *@This(), virtual: ResourceLocator) !?CString {
     // Get the virtual directory
-    var stack = std.ArrayListUnmanaged(VirtualDir).empty;
+    var stack = std.ArrayList(VirtualDir).empty;
     var virtual_dir = service.getDirByLocator(virtual) catch |err|
         if (err == error.TagExists)
             try (try service.getResourcesByLocator(virtual)).firstParent()
@@ -589,8 +589,8 @@ pub fn resolvePhysicalByVirtual(service: *@This(), virtual: ResourceLocator) !?C
     };
 }
 
-fn getPathFromStack(allocator: std.mem.Allocator, stack: std.ArrayListUnmanaged(VirtualDir), root: String) !ZString {
-    var path = std.ArrayListUnmanaged(u8).empty;
+fn getPathFromStack(allocator: std.mem.Allocator, stack: std.ArrayList(VirtualDir), root: String) !ZString {
+    var path = std.ArrayList(u8).empty;
     try path.appendSlice(allocator, root);
     for (stack.items) |i| {
         try path.append(allocator, '/');
@@ -663,23 +663,23 @@ pub fn isNesting(comptime t: type) bool {
 
 fn statStorage(
     stor: anytype,
-    locator: @TypeOf(stor.*).Locator,
+    locator: @TypeOf(stor.*).locator_type,
     nested: ?storage.Locator(Shader.SourcePart),
 ) !storage.StatPayload {
     // {target, ?remaining_iterator}
     var file = blk: {
         switch (locator.name) {
             .untagged => |combined| if (combined.isRoot())
-                return try storage.Stat.now().toPayload(.Directory, 0) // TODO: untagged root not always dirty
+                return try storage.Stat.now().toPayload(.directory, 0) // TODO: untagged root not always dirty
             else if (stor.all.get(combined.ref)) |item_or_parts| {
-                const item = if (@TypeOf(stor.*).IsParted) &item_or_parts.parts.items[combined.part] else item_or_parts;
+                const item = if (@TypeOf(stor.*).is_parted) &item_or_parts.parts.items[combined.part] else item_or_parts;
                 break :blk .{ item, null };
             } else return error.TargetNotFound,
             .tagged => |tagged| {
                 var path_it = std.mem.splitScalar(u8, tagged, '/');
                 var dir = stor.tagged_root;
                 // TODO: tagged root not always dirty
-                if (std.mem.eql(u8, tagged, "")) return dir.stat.toPayload(.Directory, 0);
+                if (std.mem.eql(u8, tagged, "")) return dir.stat.toPayload(.directory, 0);
                 var last_part = path_it.first();
 
                 var last_was_dir = false;
@@ -705,13 +705,13 @@ fn statStorage(
                             switch (try openDirOrFile(physical_dir, part)) {
                                 .File => |file| { // NOTE: silently follows physical symlinks
                                     const f_stat = try file.stat(common.io);
-                                    return storage.StatPayload.fromPhysical(f_stat, storage.FileType.File);
+                                    return storage.StatPayload.fromPhysical(f_stat, storage.FileType.file);
                                 },
                                 .Dir => |p_dir| {
                                     if (path_it.peek() == null) {
                                         return storage.StatPayload.fromPhysical(
                                             try p_dir.stat(common.io),
-                                            storage.FileType.Directory,
+                                            storage.FileType.directory,
                                         );
                                     }
                                     physical_dir.close(common.io);
@@ -720,7 +720,7 @@ fn statStorage(
                             }
                         }
                     }
-                    return v_stat.toPayload(.Directory, 0);
+                    return v_stat.toPayload(.directory, 0);
                 }
                 if (dir.files.get(last_part)) |file| {
                     break :blk .{ file.target, path_it };
@@ -748,19 +748,19 @@ fn statStorage(
             else
                 break :blk else break :blk;
 
-            if (stage.Nested.nested) |target| {
+            if (stage.nested.nested) |target| {
                 // Nested file
                 var payload = if (nested.?.meta != null)
                     target.i_stat
                 else
-                    try target.stat.toPayload(.File, target.lenOr0());
+                    try target.stat.toPayload(.file, target.lenOr0());
                 if (target.tag != null) {
-                    payload.type = payload.type | @backingInt(storage.FileType.SymbolicLink);
+                    payload.type = payload.type | @backingInt(storage.FileType.symbolic_link);
                 }
                 return payload;
             } else {
                 // Nested untagged root
-                return stage.Nested.parent.stat.toPayload(.Directory, 0);
+                return stage.nested.parent.stat.toPayload(.directory, 0);
             }
         }
     }
@@ -768,10 +768,10 @@ fn statStorage(
     var payload = if (!is_nesting and locator.meta != null)
         file[0].i_stat
     else
-        try file[0].stat.toPayload(if (is_nesting) .Directory else .File, file[0].lenOr0());
+        try file[0].stat.toPayload(if (is_nesting) .directory else .file, file[0].lenOr0());
 
     if (!locator.isUntagged()) {
-        payload.type = payload.type | @backingInt(storage.FileType.SymbolicLink);
+        payload.type = payload.type | @backingInt(storage.FileType.symbolic_link);
     }
     return payload;
 }
@@ -780,10 +780,10 @@ pub fn stat(self: *@This(), locator: ResourceLocator) !storage.StatPayload {
     var s = switch (locator) {
         .sources => |sources| try statStorage(&self.Shaders, sources, null),
         .programs => |programs| try statStorage(&self.Programs, programs, programs.nested),
-        .capabilities => try self.Shaders.stat(Shader.SourcePart.StorageT.Locator.Name.untagged_root),
+        .capabilities => try self.Shaders.stat(Shader.SourcePart.StorageT.locator_type.Name.untagged_root),
     };
     if (locator.isReadOnly()) {
-        s.permissions = .ReadOnly;
+        s.permissions = .read_only;
     }
     return s;
 }
@@ -957,15 +957,15 @@ const ProgramOrShader = struct {
 pub fn getResourcesByLocator(self: *@This(), locator: ResourceLocator) !ProgramOrShader {
     return switch (locator) {
         .programs => |p| //
-        switch (try self.Programs.getByLocator(p.name, p.nested.name)) {
-            .Nested => |nested| .{
+        switch (try self.Programs.get_by_locator(p.name, p.nested.name)) {
+            .nested => |nested| .{
                 .program = nested.parent,
                 .shader = .{
                     .source = nested.nested orelse return storage.Error.DirExists,
                     .part = nested.part,
                 },
             },
-            .Tag => |tag| .{
+            .tag => |tag| .{
                 .program = tag.target,
                 .shader = null,
             },
@@ -988,7 +988,7 @@ pub fn getResourcesByLocator(self: *@This(), locator: ResourceLocator) !ProgramO
 /// Accepts any `ResourceLocator` and returns `SourcePart` if the locator points to a source part or a source part nested under a program.
 pub fn getSourceByRLocator(self: *@This(), locator: ResourceLocator) !*Shader.SourcePart {
     return switch (locator) {
-        .programs => |p| if (p.hasNested()) try self.Programs.getNestedByLocator(p.name, p.nested.name) else storage.Error.DirExists,
+        .programs => |p| if (p.hasNested()) try self.Programs.get_nested_by_locator(p.name, p.nested.name) else storage.Error.DirExists,
         .sources => |s| try self.Shaders.getStoredByLocator(s.name),
         else => return storage.Error.InvalidPath,
     };
@@ -1009,14 +1009,12 @@ pub fn fullPath(
         if (p.tag) |t| {
             const program_path = try t.fullPathAlloc(allocator, false);
             defer allocator.free(program_path);
-            return std.fmt.allocPrint(
-                allocator,
+            return allocator.print(
                 "/{s}" ++ ResourceLocator.programs_path ++ "{s}/{s}",
                 .{ self.name, program_path, basename },
             );
         } else {
-            return std.fmt.allocPrint(
-                allocator,
+            return allocator.print(
                 "/{s}" ++ ResourceLocator.programs_path ++ storage.untagged_path ++ "/{x}/{s}",
                 .{ self.name, p.ref, basename },
             );
@@ -1026,14 +1024,12 @@ pub fn fullPath(
     if (source.tag) |t| {
         const source_path = try t.fullPathAlloc(allocator, false);
         defer allocator.free(source_path);
-        return std.fmt.allocPrint(
-            allocator,
+        return allocator.print(
             "/{s}" ++ ResourceLocator.sources_path ++ "{s}",
             .{ self.name, source_path },
         );
     } else {
-        return std.fmt.allocPrint(
-            allocator,
+        return allocator.print(
             "/{s}" ++ ResourceLocator.sources_path ++ storage.untagged_path ++ "/{}{s}",
             .{
                 self.name,
@@ -1058,13 +1054,13 @@ pub fn removeBreakpoint(self: *@This(), resource: ResourceLocator, id: usize) !v
 pub fn runningShaders(
     self: *const @This(),
     allocator: std.mem.Allocator,
-    result: *std.ArrayListUnmanaged(Running),
+    result: *std.ArrayList(Running),
 ) !void {
     var c_it = self.state.iterator();
     while (c_it.next()) |state_entry| {
         if (self.Shaders.all.get(state_entry.key_ptr.*)) |stage| { // TODO is it bad when the shader is dirty?
             // zlinter-disable-next-line no_unsafe_undefined - will be assigned in loop
-            var name = std.ArrayListUnmanaged(u8).empty;
+            var name = std.ArrayList(u8).empty;
             defer name.deinit(allocator);
 
             for (stage.parts.items) |part| if (part.tag) |t| {
@@ -1075,8 +1071,7 @@ pub fn runningShaders(
             try result.append(allocator, Running{
                 .id = try Running.Locator.from(self, stage.ref),
                 .type = @tagName(stage.stage),
-                .name = if (name.items.len > 0) try name.toOwnedSlice(allocator) else try std.fmt.allocPrint(
-                    allocator,
+                .name = if (name.items.len > 0) try name.toOwnedSlice(allocator) else try allocator.print(
                     "{}{s}",
                     .{
                         storage.Locator(Shader.SourcePart).PartRef{ .ref = stage.ref, .part = 0 },
@@ -1175,7 +1170,7 @@ pub const Shader = struct {
     pub const BreakpointSpecial = struct {
         /// Service-unique id
         id: ID,
-        step_id: instruments.Step.T,
+        step_id: instruments.step.T,
         condition: ?String,
         hit_condition: ?String,
         log_message: ?String,
@@ -1322,10 +1317,10 @@ pub const Shader = struct {
         ) !?ZString {
             const info = toGLSLangStage(stage.stage); //the parts should all be of the same type
 
-            var instruments_scoped = std.EnumMap(analyzer.parse.Tag, std.ArrayListUnmanaged(Processor.Instrument)){};
+            var instruments_scoped = std.EnumMap(analyzer.parse.Tag, std.ArrayList(Processor.Instrument)){};
             for (service.instruments_scoped.items) |instr| {
-                const entry: *std.ArrayListUnmanaged(Processor.Instrument) = instruments_scoped.getPtr(instr.tag.?) orelse blk: {
-                    instruments_scoped.put(instr.tag.?, std.ArrayListUnmanaged(Processor.Instrument).empty);
+                const entry: *std.ArrayList(Processor.Instrument) = instruments_scoped.getPtr(instr.tag.?) orelse blk: {
+                    instruments_scoped.put(instr.tag.?, std.ArrayList(Processor.Instrument).empty);
                     break :blk instruments_scoped.getPtr(instr.tag.?).?;
                 };
                 try entry.append(service.allocator, instr);
@@ -1370,7 +1365,7 @@ pub const Shader = struct {
                     .stage = &stage.state.?.channels,
                     .stage_type = stage.stage,
                     .stage_order = .{
-                        .index = std.mem.indexOfScalar(*@This(), program.stages.values(), stage).?,
+                        .index = std.mem.findScalar(*@This(), program.stages.values(), stage).?,
                         .total = program.stages.count(),
                     },
                     .single_thread_mode = single_thread_mode,
@@ -1381,7 +1376,7 @@ pub const Shader = struct {
                 },
             };
 
-            var result_parts = try std.ArrayListUnmanaged(*SourcePart).initCapacity(service.allocator, stage.parts.items.len);
+            var result_parts = try std.ArrayList(*SourcePart).initCapacity(service.allocator, stage.parts.items.len);
             defer result_parts.deinit(service.allocator);
             var already_included = std.StringHashMapUnmanaged(void){};
             defer already_included.deinit(service.allocator);
@@ -1411,9 +1406,9 @@ pub const Shader = struct {
                     total_stops_count += part_stops.len;
                 }
 
-                var marked = try std.ArrayListUnmanaged(u8).initCapacity(
+                var marked = try std.ArrayList(u8).initCapacity(
                     service.allocator,
-                    total_code_len + (instruments.Step.step_identifier.len + 3) * total_stops_count,
+                    total_code_len + (instruments.step.step_identifier.len + 3) * total_stops_count,
                 );
                 defer marked.deinit(service.allocator);
 
@@ -1664,7 +1659,7 @@ pub const Shader = struct {
             return self.stage.toExtension();
         }
 
-        pub const Parts = std.ArrayListUnmanaged(SourcePart);
+        pub const Parts = std.ArrayList(SourcePart);
         /// Provides a compile-time check that we are not mixing program and shader stage references
         pub const Ref = enum(declarations.types.PlatformRef) {
             root = 0,
@@ -1748,7 +1743,7 @@ pub const Shader = struct {
         stage: *Stage,
         stat: storage.Stat,
         /// Maps step ID tothe breakpoint ID
-        step_breakpoints: std.AutoHashMapUnmanaged(instruments.Step.T, BreakpointSpecial.ID) = .empty,
+        step_breakpoints: std.AutoHashMapUnmanaged(instruments.step.T, BreakpointSpecial.ID) = .empty,
         tag: ?*Tag(@This()) = null,
         /// Syntax tree of the original shader source code. Used for breakpoint location calculation
         tree: ?analyzer.parse.Tree = null,
@@ -1869,7 +1864,7 @@ pub const Shader = struct {
             if (self.tag) |t| {
                 return try allocator.dupe(u8, t.name);
             } else {
-                return try std.fmt.allocPrint(allocator, "{}{s}", .{
+                return try allocator.print("{}{s}", .{
                     storage.Locator(Shader.SourcePart).PartRef{ .ref = self.stage.ref, .part = found_part_index },
                     self.toExtension(),
                 });
@@ -1917,7 +1912,7 @@ pub const Shader = struct {
             search_paths: []String,
             allocator: std.mem.Allocator,
             already_included: ?*std.StringHashMapUnmanaged(void),
-            result_parts: *std.ArrayListUnmanaged(*SourcePart),
+            result_parts: *std.ArrayList(*SourcePart),
         ) !void {
             const tree = try self.parseTree();
             const source = self.getSource().?;
@@ -1929,7 +1924,7 @@ pub const Shader = struct {
                         const include_path = line[include.path.start..include.path.end];
 
                         for (search_paths) |sp| {
-                            const absolute_path = try std.fs.path.join(allocator, &.{ sp, include_path });
+                            const absolute_path = try std.Io.Dir.path.join(allocator, &.{ sp, include_path });
                             defer allocator.free(absolute_path);
                             if (already_included) |a| if (a.contains(absolute_path)) {
                                 continue;
@@ -2090,7 +2085,7 @@ pub const Shader = struct {
         pub const Breakpoint = struct {
             /// Must be session-unique
             id: usize,
-            step_id: instruments.Step.T,
+            step_id: instruments.step.T,
             /// ID may be invalid when the breakpoint is not verified
             verified: bool = false,
             message: ?String = null,
@@ -2131,7 +2126,7 @@ pub const Shader = struct {
         state: ?State = null,
 
         // TODO maybe could be put into `state` as well
-        uniform_locations: std.ArrayListUnmanaged(String) = .empty, //will be filled by the instrumentation routine TODO or backend?
+        uniform_locations: std.ArrayList(String) = .empty, //will be filled by the instrumentation routine TODO or backend?
         uniform_names: std.StringHashMapUnmanaged(usize) = .empty, //inverse to uniform_locations
 
         pub fn deinit(self: *@This(), allocator: std.mem.Allocator) void {
@@ -2336,14 +2331,13 @@ pub const Shader = struct {
                 untagged: ?bool,
                 meta: String,
             },
-            result: *std.ArrayListUnmanaged(CString),
+            result: *std.ArrayList(CString),
         ) !void {
             const prepend = options.prepend;
             const nested_postfix = options.nested_postfix;
             const untagged = options.untagged;
             const meta = options.meta;
-            return result.append(allocator, try std.fmt.allocPrintSentinel(
-                allocator,
+            return result.append(allocator, try allocator.printSentinel(
                 "{s}{s}{s}{}{s}{s}{s}",
                 .{
                     if (prepend.len == 0)
@@ -2376,7 +2370,7 @@ pub const Shader = struct {
             nested_postfix: ?String,
             untagged: ?bool,
             meta: bool,
-            result: *std.ArrayListUnmanaged(CString),
+            result: *std.ArrayList(CString),
         ) !bool {
             if (self.stages.count() == 0) {
                 return false;
@@ -2448,7 +2442,7 @@ pub const Shader = struct {
                         for (stage.parts.items, 0..) |*source, part| {
                             if (source.tag) |t| if (std.mem.eql(u8, t.name, tag)) {
                                 return DirOrStored.Content{
-                                    .Nested = .{
+                                    .nested = .{
                                         .parent = self,
                                         .nested = source,
                                         .part = part,
@@ -2461,7 +2455,7 @@ pub const Shader = struct {
                 .untagged => |combined| {
                     if (self.stages.get(combined.ref)) |stage| {
                         return DirOrStored.Content{
-                            .Nested = .{
+                            .nested = .{
                                 .parent = self,
                                 .nested = &stage.parts.items[combined.part],
                                 .part = combined.part,
@@ -2565,9 +2559,9 @@ pub const Shader = struct {
                     max_xfb: usize,
                     search_paths: ?std.AutoHashMapUnmanaged(Shader.Stage.Ref, []String),
                     /// List of buffers binding points which are reported as used by the backend
-                    used_buffers: std.ArrayListUnmanaged(usize),
+                    used_buffers: std.ArrayList(usize),
                     /// List of interface locations which are reported as used by the backend
-                    used_interface: std.ArrayListUnmanaged(usize),
+                    used_interface: std.ArrayList(usize),
 
                     pub fn deinit(self: *@This(), allocator: std.mem.Allocator) void {
                         self.used_interface.deinit(allocator);
@@ -2771,16 +2765,16 @@ fn scanForPragmaDeshader(service: *Service, shader: *Shader.SourcePart, index: u
         if (std.ascii.findIgnoreCase(line, pragma_text)) |i| {
             pragma_found = i;
         }
-        if (std.mem.indexOf(u8, line, "/*")) |i| {
+        if (std.mem.find(u8, line, "/*")) |i| {
             if (i < pragma_found) {
                 in_block_comment = true;
                 comment_found = @min(comment_found, i);
             }
         }
-        if (std.mem.indexOf(u8, line, "*/")) |_| {
+        if (std.mem.find(u8, line, "*/")) |_| {
             in_block_comment = false;
         }
-        if (std.mem.indexOf(u8, line, "//")) |i| {
+        if (std.mem.find(u8, line, "//")) |i| {
             if (i < pragma_found) {
                 comment_found = @min(comment_found, i);
             }
@@ -2789,8 +2783,8 @@ fn scanForPragmaDeshader(service: *Service, shader: *Shader.SourcePart, index: u
             if (comment_found > pragma_found and !in_block_comment) {
                 var arg_iter = common.CliArgsIterator{ .line = line, .index = pragma_found + pragma_text.len };
                 // skip leading whitespace
-                while (line[arg_iter.i] == ' ' or line[arg_iter.i] == '\t') {
-                    arg_iter.i += 1;
+                while (line[arg_iter.index] == ' ' or line[arg_iter.index] == '\t') {
+                    arg_iter.index += 1;
                 }
                 if (argsm.parseWithVerb(
                     struct {},
@@ -2810,13 +2804,13 @@ fn scanForPragmaDeshader(service: *Service, shader: *Shader.SourcePart, index: u
                                 );
                             },
                             .source => {
-                                _ = try service.Shaders.assignTagTo(shader, opts.positionals[0], .Error);
+                                _ = try service.Shaders.assignTagTo(shader, opts.positionals[0], .error_behavior);
                             },
                             .@"source-link" => {
-                                _ = try service.Shaders.assignTagTo(shader, opts.positionals[0], .Link);
+                                _ = try service.Shaders.assignTagTo(shader, opts.positionals[0], .link);
                             },
                             .@"source-purge-previous" => {
-                                _ = try service.Shaders.assignTagTo(shader, opts.positionals[0], .Overwrite);
+                                _ = try service.Shaders.assignTagTo(shader, opts.positionals[0], .overwrite);
                             },
                             .breakpoint, .print, .@"breakpoint-if", .@"breakpoint-after", .@"breakpoint-if-after", .@"print-if" => {
                                 const condition_pos: usize = if (v == .@"breakpoint-after" or v == .@"breakpoint-if" or v == .@"print-if") 1 else 0;
@@ -3020,7 +3014,7 @@ pub fn untag(service: *Service, path: ResourceLocator) !void {
             if (p.nested.isRoot()) {
                 try service.Programs.untag(p.name.taggedOrNull() orelse return ResourceLocator.Error.Protected, true);
             } else {
-                const nested = try service.Programs.getNestedByLocator(p.name, p.nested.name);
+                const nested = try service.Programs.get_nested_by_locator(p.name, p.nested.name);
                 (nested.tag orelse return ResourceLocator.Error.Protected).remove();
             }
         },

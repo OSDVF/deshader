@@ -7,8 +7,8 @@
 // MIT + No Capture License (MITNC-1.1). See LICENSE.md for details.
 
 const std = @import("std");
-pub const Level = enum { err, warn, info, debug, default }; //cannot use std.log.Level because it gets corrupted in options generated file
-pub const OutputType = enum { Default, c, IR, BC, None };
+pub const Level = enum { debug, default, err, info, warn }; //cannot use std.log.Level because it gets corrupted in options generated file
+pub const OutputType = enum { bc, c_lang, default, ir, none };
 
 custom_library: ?[]const []const u8,
 dependencies: bool,
@@ -19,8 +19,8 @@ include: ?[]const u8,
 lib_assert: bool,
 lib_debug: bool,
 lib_dir: ?[]const u8,
-lib_linkage: std.builtin.LinkMode,
-linkage: std.builtin.LinkMode,
+lib_linkage: std.lang.LinkMode,
+linkage: std.lang.LinkMode,
 llvm: bool,
 log_intercept: bool,
 log_level: Level,
@@ -37,4 +37,4 @@ system_glslang: bool,
 traces: bool,
 triplet: []const u8,
 valgrind: bool,
-unwind: ?std.builtin.UnwindTables,
+unwind: ?std.lang.UnwindTables,

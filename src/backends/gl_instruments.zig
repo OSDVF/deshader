@@ -11,74 +11,74 @@
 // zlinter-disable require_doc_comment - This file is WIP and the rules are relaxed for now
 const std = @import("std");
 
-const backend = @import("gl.zig");
+const log = @import("common").log;
+const gl = @import("gl");
 const decls = @import("../declarations/instrumentation.zig");
 const debug = @import("../services/debug.zig");
-const frontend = @import("../services/frontend.zig");
-const gl = @import("gl");
+const Frontend = @import("../services/frontend.zig");
 const instruments = @import("../services/instruments.zig");
-const log = @import("common").log;
+const backend = @import("gl.zig");
 
 /// Processes the output from the `Step` instrument - the stepping and breakpoints logic.
-pub const Step = struct {
-    const id = instruments.Step.id;
+pub const step = struct {
+    const id = instruments.step.id;
 
-    pub fn onBeforeDraw(_: *frontend, instrumentation: decls.Result) anyerror!void {
+    pub fn onBeforeDraw(_: *Frontend, instrumentation: decls.Result) anyerror!void {
         // Update uniforms
-        const program = frontend.Shader.Program.fromOpaque(instrumentation.program);
+        const program = Frontend.Shader.Program.fromOpaque(instrumentation.program);
         const p_state = &(program.state orelse return error.NoInstrumentation);
         if (p_state.uniforms_dirty) for (program.stages.values()) |stage| {
             if (!stage.selected) continue;
             const state = stage.state orelse continue;
-            if (instruments.Step.controls(&state.channels)) |controls| {
+            if (instruments.step.controls(&state.channels)) |controls| {
                 if (controls.desired_step) |desired_step| {
                     setUniforms(stage, .{ .desired_step = desired_step, .desired_bp = controls.desired_bp });
                 }
             }
         };
-        if (instruments.Step.responses(&p_state.channels)) |responses| {
+        if (instruments.step.responses(&p_state.channels)) |responses| {
             responses.reached = null;
         }
     }
 
-    pub fn onRestore(_: *frontend, program: *decls.Program) anyerror!void {
-        const p = frontend.Shader.Program.fromOpaque(program);
+    pub fn onRestore(_: *Frontend, program: *decls.Program) anyerror!void {
+        const p = Frontend.Shader.Program.fromOpaque(program);
         for (p.stages.values()) |stage|
             if (stage.selected)
-                if (stage.state) |state| if (instruments.Step.controls(&state.channels)) |controls| if (controls.desired_step) |_|
-                    if (instruments.Step.responses(&p.state.?.channels)) |responses| if (responses.reached) |_|
+                if (stage.state) |state| if (instruments.step.controls(&state.channels)) |controls| if (controls.desired_step) |_|
+                    if (instruments.step.responses(&p.state.?.channels)) |responses| if (responses.reached) |_|
                         setUniforms(stage, .{ .desired_step = std.math.maxInt(u32), .desired_bp = std.math.maxInt(u32) });
     }
 
     pub fn onResult(
-        service: *frontend,
+        service: *Frontend,
         instrumentation: decls.Result,
-        readbacks: *const std.AutoArrayHashMapUnmanaged(decls.ReadbackId, decls.Readback),
+        readbacks: *const std.array_hash_map.Auto(decls.ReadbackId, decls.Readback),
         _: *const decls.PlatformParamsGL,
     ) anyerror!void {
-        const program = frontend.Shader.Program.fromOpaque(instrumentation.program);
+        const program = Frontend.Shader.Program.fromOpaque(instrumentation.program);
         const p_state = &program.state.?;
 
         // Debug adapter Breakpoint IDs
-        var bp_hit_ids = std.AutoArrayHashMapUnmanaged(usize, void){};
+        var bp_hit_ids = std.array_hash_map.Auto(usize, void){};
         defer bp_hit_ids.deinit(service.allocator);
 
         var reached_local: ?usize = null;
-        var reached_stage: ?frontend.Shader.Stage.Ref = null;
+        var reached_stage: ?Frontend.Shader.Stage.Ref = null;
 
         // Retrieve the hit storage
-        if (readbacks.get(instruments.Step.id)) |readback|
-            if (instruments.Step.responses(&p_state.channels)) |responses| {
+        if (readbacks.get(instruments.step.id)) |readback|
+            if (instruments.step.responses(&p_state.channels)) |responses| {
                 //responses.reached = null;
                 const threads_hits = std.mem.bytesAsSlice(
-                    instruments.Step.Responses.ReachedStep,
+                    instruments.step.Responses.ReachedStep,
                     readback.data,
                 );
                 // Scan for hits
-                var min_id: instruments.Step.T = std.math.maxInt(instruments.Step.T);
-                var min_counter: instruments.Step.T = std.math.maxInt(instruments.Step.T);
+                var min_id: instruments.step.T = std.math.maxInt(instruments.step.T);
+                var min_counter: instruments.step.T = std.math.maxInt(instruments.step.T);
                 var min_thread: usize = std.math.maxInt(u32);
-                var min_stage: ?*frontend.Shader.Stage = null;
+                var min_stage: ?*Frontend.Shader.Stage = null;
                 for (0.., threads_hits) |thread, hit| {
                     if (hit.id > 0) { // 1-based (0 means no hit)
                         const step_counter_i = hit.counter;
@@ -123,7 +123,7 @@ pub const Step = struct {
                 };
 
                 if (bp_hit_ids.count() > 0) {
-                    const running = try frontend.Running.Locator.from(service, reached_stage orelse {
+                    const running = try Frontend.Running.Locator.from(service, reached_stage orelse {
                         log.err("No stage reached", .{});
                         return;
                     });
@@ -133,7 +133,7 @@ pub const Step = struct {
                         },
                     });
                 } else if (reached_local) |reached_step| { // There was no breakpoint at this step, so the event is "stepping"
-                    const running = try frontend.Running.Locator.from(service, reached_stage.?);
+                    const running = try Frontend.Running.Locator.from(service, reached_stage.?);
                     try backend.eventBreak(.{ .stop = .{
                         .step = reached_step,
                         .shader = running.impl,
@@ -142,11 +142,11 @@ pub const Step = struct {
             };
     }
 
-    fn setUniforms(stage: *frontend.Shader.Stage, options: struct { desired_step: u32, desired_bp: u32 }) void {
+    fn setUniforms(stage: *Frontend.Shader.Stage, options: struct { desired_step: u32, desired_bp: u32 }) void {
         const desired_step = options.desired_step;
         const desired_bp = options.desired_bp;
         const program = stage.program.?;
-        const step_selector_ref = gl.GetUniformLocation(program.ref.cast(gl.uint), instruments.Step.desiredStep(stage.stage));
+        const step_selector_ref = gl.GetUniformLocation(program.ref.cast(gl.uint), instruments.step.desiredStep(stage.stage));
         if (step_selector_ref >= 0) {
             gl.Uniform1ui(step_selector_ref, desired_step);
             log.debug("Setting {} desired step to {d}", .{ stage.ref, desired_step });
@@ -154,7 +154,7 @@ pub const Step = struct {
             log.warn("Could not find {} step selector uniform in program {}", .{ stage.ref, program.ref });
         }
 
-        const bp_selector = gl.GetUniformLocation(program.ref.cast(gl.uint), instruments.Step.desiredBP(stage.stage));
+        const bp_selector = gl.GetUniformLocation(program.ref.cast(gl.uint), instruments.step.desiredBP(stage.stage));
         if (bp_selector >= 0) {
             gl.Uniform1ui(bp_selector, desired_bp);
             log.debug("Setting {} desired breakpoint to {d}", .{ stage.ref, desired_bp });
@@ -162,23 +162,23 @@ pub const Step = struct {
     }
 };
 
-pub const Variables = struct {};
+pub const variables = struct {};
 
-pub const StackTrace = struct {
+pub const stack_trace = struct {
     pub fn onResult(
-        _: *frontend,
+        _: *Frontend,
         instrumentation: decls.Result,
-        readbacks: *const std.AutoArrayHashMapUnmanaged(decls.ReadbackId, decls.Readback),
+        readbacks: *const std.array_hash_map.Auto(decls.ReadbackId, decls.Readback),
         _: *const decls.PlatformParamsGL,
     ) anyerror!void {
-        const program = frontend.Shader.Program.fromOpaque(instrumentation.program);
-        if (instruments.Step.responses(&program.state.?.channels)) |responses| {
+        const program = Frontend.Shader.Program.fromOpaque(instrumentation.program);
+        if (instruments.step.responses(&program.state.?.channels)) |responses| {
             if (responses.reached) |reached| {
                 const local_step = try responses.localStep(reached.id);
                 const stage = local_step.part.stage;
                 if (stage.state) |state| {
-                    if (readbacks.get(instruments.StackTrace.id)) |readback| {
-                        if (instruments.StackTrace.traceResponse(&state.channels)) |trace| {
+                    if (readbacks.get(instruments.stack_trace.id)) |readback| {
+                        if (instruments.stack_trace.traceResponse(&state.channels)) |trace| {
                             const trace_length = std.mem.bytesAsValue(u32, readback.data[0..4]);
                             log.debug("Stack trace length {d}", .{trace_length.*});
                             const trace_data = std.mem.bytesAsSlice(
@@ -193,8 +193,8 @@ pub const StackTrace = struct {
         }
     }
 
-    pub fn onBeforeDraw(_: *frontend, instrumentation: decls.Result) anyerror!void {
-        const program = frontend.Shader.Program.fromOpaque(instrumentation.program);
+    pub fn onBeforeDraw(_: *Frontend, instrumentation: decls.Result) anyerror!void {
+        const program = Frontend.Shader.Program.fromOpaque(instrumentation.program);
         if (program.state.?.uniforms_dirty) {
             // Update uniforms
             var stages = program.stages.iterator();
@@ -202,9 +202,12 @@ pub const StackTrace = struct {
                 const shader_ref = entry.key_ptr.*;
                 const stage = entry.value_ptr.*;
 
-                const thread_select_ref = gl.GetUniformLocation(stage.program.?.ref.cast(gl.uint), instruments.PivotThread.selector(stage.stage).ptr);
+                const thread_select_ref = gl.GetUniformLocation(
+                    stage.program.?.ref.cast(gl.uint),
+                    instruments.pivot_thread.selector(stage.stage).ptr,
+                );
                 if (thread_select_ref >= 0) {
-                    const resp = instruments.Step.responses(&program.state.?.channels) orelse continue;
+                    const resp = instruments.step.responses(&program.state.?.channels) orelse continue;
                     if (stage.selected and (if (try resp.stoppedStage()) |s| s == stage else true)) {
                         const selected_thread = try stage.pvotThreadLinear();
                         gl.Uniform1ui(thread_select_ref, @intCast(selected_thread + 1));

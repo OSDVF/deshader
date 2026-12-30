@@ -8,11 +8,11 @@
 
 const std = @import("std");
 
-const analyzer = @import("glsl_analyzer");
 const common = @import("common");
+const analyzer = @import("glsl_analyzer");
 const decls = @import("../../declarations.zig");
 const debug = @import("../debug.zig");
-const frontend = @import("../frontend.zig");
+const Frontend = @import("../frontend.zig");
 const log = common.log;
 const Processor = @import("../processor.zig");
 const sema = @import("../sema.zig");
@@ -54,7 +54,7 @@ pub const Responses = struct {
     /// Can be used for the purpose of advancing target step index with `desired_step = reached.counter + 1`.
     reached: ?ReachedStep = null,
     /// Uses service's allocator
-    offsets: std.ArrayListUnmanaged(StepOffset) = .empty,
+    offsets: std.ArrayList(StepOffset) = .empty,
 
     /// Computes the part index and an offset into its `steps` array from the global step index returned by instrumented shader invocation.
     pub fn localStepOffset(self: *const @This(), global_step: usize) !StepOffset {
@@ -69,9 +69,9 @@ pub const Responses = struct {
     }
 
     pub const LocalStep = struct {
-        part: *frontend.Shader.SourcePart,
+        part: *Frontend.Shader.SourcePart,
         /// Source file step locator
-        step: frontend.Shader.SourcePart.Step,
+        step: Frontend.Shader.SourcePart.Step,
     };
     pub fn localStep(self: *const @This(), global_step: T) !LocalStep {
         const offset = try self.localStepOffset(global_step);
@@ -82,7 +82,7 @@ pub const Responses = struct {
             .step = steps.get(global_step - offset.offset),
         };
     }
-    pub fn stoppedStage(self: *const @This()) !?*frontend.Shader.Stage {
+    pub fn stoppedStage(self: *const @This()) !?*Frontend.Shader.Stage {
         if (self.reached) |r| {
             const local = try self.localStep(r.counter);
             return local.part.stage;
@@ -104,7 +104,7 @@ pub const Responses = struct {
 };
 
 pub const StepOffset = struct {
-    part: *frontend.Shader.SourcePart,
+    part: *Frontend.Shader.SourcePart,
     /// Offset of the step IDs array in respect to the global step ID space for this `SourcePart`
     offset: T,
 };
@@ -166,10 +166,10 @@ fn guarded(processor: *Processor) !*Guarded {
 //
 //#region External interface
 //
-pub fn disableBreakpoints(service: *frontend, stage_ref: frontend.Shader.Stage.Ref) !void {
-    const stage: *frontend.Shader.Stage = service.Shaders.all.get(stage_ref) orelse return error.TargetNotFound;
-    const state = stage.state orelse return frontend.Error.NoInstrumentation;
-    const c = controls(&state.channels) orelse return frontend.Error.NoInstrumentation;
+pub fn disableBreakpoints(service: *Frontend, stage_ref: Frontend.Shader.Stage.Ref) !void {
+    const stage: *Frontend.Shader.Stage = service.Shaders.all.get(stage_ref) orelse return error.TargetNotFound;
+    const state = stage.state orelse return Frontend.Error.NoInstrumentation;
+    const c = controls(&state.channels) orelse return Frontend.Error.NoInstrumentation;
 
     service.user_action = true;
 
@@ -178,12 +178,12 @@ pub fn disableBreakpoints(service: *frontend, stage_ref: frontend.Shader.Stage.R
 }
 
 /// Continue to next breakpoint hit or the end of the shader
-pub fn @"continue"(service: *frontend, stage_ref: frontend.Shader.Stage.Ref) !void {
+pub fn @"continue"(service: *Frontend, stage_ref: Frontend.Shader.Stage.Ref) !void {
     const stage = service.Shaders.all.get(stage_ref) orelse return storage.Error.TargetNotFound;
-    const state = stage.state orelse return frontend.Error.NoInstrumentation;
+    const state = stage.state orelse return Frontend.Error.NoInstrumentation;
 
-    const c = controls(&state.channels) orelse return frontend.Error.NoInstrumentation;
-    const r = responses(&stage.program.?.state.?.channels) orelse return frontend.Error.NoInstrumentation;
+    const c = controls(&state.channels) orelse return Frontend.Error.NoInstrumentation;
+    const r = responses(&stage.program.?.state.?.channels) orelse return Frontend.Error.NoInstrumentation;
 
     service.user_action = true;
 
@@ -196,12 +196,12 @@ pub fn @"continue"(service: *frontend, stage_ref: frontend.Shader.Stage.Ref) !vo
 }
 
 /// Increments or decrements the desired step (or also desired breakpoint) selector for the shader `stage_ref`.
-pub fn advanceStepping(service: *frontend, stage_ref: frontend.Shader.Stage.Ref, comptime backwards: bool) !void {
+pub fn advanceStepping(service: *Frontend, stage_ref: Frontend.Shader.Stage.Ref, comptime backwards: bool) !void {
     const stage = service.Shaders.all.get(stage_ref) orelse return storage.Error.TargetNotFound;
-    const state = stage.state orelse return frontend.Error.NoInstrumentation;
+    const state = stage.state orelse return Frontend.Error.NoInstrumentation;
 
-    const c = controls(&state.channels) orelse return frontend.Error.NoInstrumentation;
-    const r = responses(&stage.program.?.state.?.channels) orelse return frontend.Error.NoInstrumentation;
+    const c = controls(&state.channels) orelse return Frontend.Error.NoInstrumentation;
+    const r = responses(&stage.program.?.state.?.channels) orelse return Frontend.Error.NoInstrumentation;
 
     service.user_action = true;
 
@@ -218,11 +218,11 @@ pub fn advanceStepping(service: *frontend, stage_ref: frontend.Shader.Stage.Ref,
     stage.program.?.state.?.uniforms_dirty = true;
 }
 
-pub fn disableStepping(service: *frontend, stage_ref: frontend.Shader.Stage.Ref) !void {
+pub fn disableStepping(service: *Frontend, stage_ref: Frontend.Shader.Stage.Ref) !void {
     const stage = service.Shaders.all.get(stage_ref) orelse return storage.Error.TargetNotFound;
-    const state = stage.state orelse return frontend.Error.NoInstrumentation;
+    const state = stage.state orelse return Frontend.Error.NoInstrumentation;
 
-    const c = controls(&state.channels) orelse return frontend.Error.NoInstrumentation;
+    const c = controls(&state.channels) orelse return Frontend.Error.NoInstrumentation;
 
     service.user_action = true;
 
@@ -232,12 +232,12 @@ pub fn disableStepping(service: *frontend, stage_ref: frontend.Shader.Stage.Ref)
     }
 }
 
-pub fn pause(service: *frontend, stage_ref: frontend.Shader.Stage.Ref) !void {
+pub fn pause(service: *Frontend, stage_ref: Frontend.Shader.Stage.Ref) !void {
     // set all the desired steps and breakpoints to 0
     const stage = service.Shaders.all.get(stage_ref) orelse return storage.Error.TargetNotFound;
-    const state = stage.state orelse return frontend.Error.NoInstrumentation;
+    const state = stage.state orelse return Frontend.Error.NoInstrumentation;
 
-    const c = controls(&state.channels) orelse return frontend.Error.NoInstrumentation;
+    const c = controls(&state.channels) orelse return Frontend.Error.NoInstrumentation;
 
     service.user_action = true;
 
@@ -330,7 +330,7 @@ pub fn guard(
 }
 
 fn generateConstructor(processor: *Processor, user_type: sema.Scope.Fields, context: *Processor.TraverseContext) !String {
-    var constructor = std.ArrayListUnmanaged(u8).empty;
+    var constructor = std.ArrayList(u8).empty;
     var constructor_writer: std.Io.Writer.Allocating = .fromArrayList(processor.config.allocator, &constructor);
     errdefer constructor_writer.deinit();
     const writer = &constructor_writer.writer;
@@ -445,7 +445,7 @@ pub fn addGuardsRecursive(
         var innermost_statement_span: ?analyzer.parse.Span = null;
         var in_condition_list = false;
 
-        var branches = std.ArrayListUnmanaged(Processor.NodeId).empty;
+        var branches = std.ArrayList(Processor.NodeId).empty;
         defer branches.deinit(processor.config.allocator);
 
         // walk up the tree bottom-up to find the caller function and innermost statement
@@ -570,7 +570,7 @@ fn findParentFunc(tree: analyzer.parse.Tree, node: Processor.NodeId) analyzer.sy
 //#region Instrumentation frontend interfaces
 //
 pub fn deinitStage(stage: *decls.types.Stage) anyerror!void {
-    const s = frontend.Shader.Stage.fromOpaque(stage);
+    const s = Frontend.Shader.Stage.fromOpaque(stage);
     if (s.state) |state| if (controls(&state.channels)) |c| {
         defer c.breakpoints.deinit(s.allocator);
         s.allocator.destroy(c);
@@ -611,7 +611,7 @@ pub fn constructors(processor: *Processor, main: Processor.NodeId) anyerror!void
 }
 
 pub fn renewProgram(program: *decls.instrumentation.Program) anyerror!void {
-    const p = frontend.Shader.Program.fromOpaque(program);
+    const p = Frontend.Shader.Program.fromOpaque(program);
     if (p.state) |*state| {
         if (responses(&state.channels)) |r| {
             r.offsets.clearRetainingCapacity();
@@ -620,7 +620,7 @@ pub fn renewProgram(program: *decls.instrumentation.Program) anyerror!void {
 }
 
 pub fn renewStage(stage: *decls.types.Stage) anyerror!void {
-    const s = frontend.Shader.Stage.fromOpaque(stage);
+    const s = Frontend.Shader.Stage.fromOpaque(stage);
     if (s.state) |state| if (controls(&state.channels)) |c| {
         c.breakpoints.clearRetainingCapacity();
     };
@@ -631,7 +631,7 @@ pub fn renewStage(stage: *decls.types.Stage) anyerror!void {
 pub fn setup(processor: *Processor) anyerror!void {
     const step_storage = try processor.addStorage(
         id,
-        .PreferBuffer,
+        .prefer_buffer,
         .@"2U32",
         null,
         null,
@@ -641,7 +641,7 @@ pub fn setup(processor: *Processor) anyerror!void {
     step_storage.zero = true;
 
     if (processor.config.support.buffers) {
-        const sync = try processor.addStorage(sync_id, .Buffer, .@"1U32", null, null);
+        const sync = try processor.addStorage(sync_id, .buffer, .@"1U32", null, null);
         sync.size = @sizeOf(u32);
         sync.zero = true;
         if (common.logging.std_options.log_level != .debug) {
@@ -822,7 +822,7 @@ pub fn instrument(
 
 /// Instrumentation preprocessing
 /// TODO relies on the result being empty
-pub fn preprocess(processor: *Processor, source_parts: []*frontend.Shader.SourcePart, result: *std.ArrayListUnmanaged(u8)) anyerror!void {
+pub fn preprocess(processor: *Processor, source_parts: []*Frontend.Shader.SourcePart, result: *std.ArrayList(u8)) anyerror!void {
     const c = try processor.controlVar(id, Controls, false, Controls{});
     const r = try processor.responseVar(id, Responses, true, Responses{});
 
@@ -849,9 +849,9 @@ pub fn preprocess(processor: *Processor, source_parts: []*frontend.Shader.Source
 /// Fill `marked` with the insturmented version of the source part
 /// Returns the number of steps in the part
 fn preprocessPart(
-    part: *frontend.Shader.SourcePart,
+    part: *Frontend.Shader.SourcePart,
     step_offset: usize,
-    marked: *std.ArrayListUnmanaged(u8),
+    marked: *std.ArrayList(u8),
     allocator: std.mem.Allocator,
 ) !usize {
     const part_steps = try part.possibleSteps();
@@ -862,7 +862,7 @@ fn preprocessPart(
         // insert the previous part
         try marked.appendSlice(allocator, part_source[prev_offset..offset]);
 
-        const eol = std.mem.indexOfScalar(u8, part_source[offset..], '\n') orelse part_source.len;
+        const eol = std.mem.findScalar(u8, part_source[offset..], '\n') orelse part_source.len;
         const line = part_source[offset..][0..eol];
 
         if (parsePragmaDeshader(line)) { //ignore pragma deshader (hide Deshader from the API)

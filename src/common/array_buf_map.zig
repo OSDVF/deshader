@@ -11,7 +11,7 @@ const mem = std.mem;
 const Allocator = mem.Allocator;
 
 /// Copies keys before they go into the map
-pub fn ArrayBufMap(comptime Payload: type) type {
+pub fn ArrayBufMap(Payload: type) type {
     return struct {
         hash_map: BufMapHashMap,
         allocator: Allocator,

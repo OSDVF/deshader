@@ -10,6 +10,9 @@
             .struct_field_min_len = .off,
             .union_field_min_len = .off,
         },
+        .import_ordering = .{
+            .severity = .off,
+        },
         .no_todo = .{
             .severity = .off,
         },

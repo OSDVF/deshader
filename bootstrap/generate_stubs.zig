@@ -77,7 +77,7 @@ pub fn generateStubs(allocator: std.mem.Allocator, output: *std.Io.Writer, short
         options.instrumentation_source,
         options.shaders_source,
     }) |content| {
-        if (std.mem.indexOf(u8, content, stubs_start)) |start| {
+        if (std.mem.find(u8, content, stubs_start)) |start| {
             try output.writeAll(content[start + 1 + stubs_start.len ..]);
         } else {
             try output.writeAll(content);
@@ -93,31 +93,31 @@ pub fn generateStubs(allocator: std.mem.Allocator, output: *std.Io.Writer, short
         switch (tree.nodeTag(rootDecl)) {
             .fn_decl => {
                 const proto_node, const body_node = tree.nodeData(rootDecl).node_and_node;
-                const protoStart = tree.tokens.get(tree.nodeMainToken(proto_node)).start;
-                var protoEnd = tree.tokens.get(tree.nodeMainToken(body_node)).start - 1;
-                while (tree.source[protoEnd - 1] == ' ') {
-                    protoEnd -= 1;
+                const proto_start = tree.tokens.get(tree.nodeMainToken(proto_node)).start;
+                var proto_end = tree.tokens.get(tree.nodeMainToken(body_node)).start - 1;
+                while (tree.source[proto_end - 1] == ' ') {
+                    proto_end -= 1;
                 }
                 if (short_names) {
                     var buffer: [1]std.zig.Ast.Node.Index = undefined;
                     const f = tree.fullFnProto(&buffer, proto_node);
                     const l_paren = tree.tokens.get(f.?.lparen).start;
-                    const func_name = tree.source[protoStart..l_paren];
+                    const func_name = tree.source[proto_start..l_paren];
 
-                    if (std.mem.indexOf(u8, tree.source[protoStart - 7 .. protoStart], "export") != null) {
+                    if (std.mem.find(u8, tree.source[proto_start - 7 .. proto_start], "export") != null) {
                         try output.writeAll("pub const ");
                         try output.writeAll(&.{std.ascii.toLower(func_name[11])});
                         try output.writeAll(func_name[12..]);
                         try output.writeAll(" = @extern(*const fn ");
-                        try output.writeAll(tree.source[l_paren..protoEnd]);
+                        try output.writeAll(tree.source[l_paren..proto_end]);
                         try output.writeAll(", .{.name = \"");
                         try output.writeAll(func_name[3..]);
                         try output.writeAll("\" });\n");
                     }
                 } else {
-                    if (std.mem.indexOf(u8, tree.source[protoStart - 7 .. protoStart], "export") != null) {
+                    if (std.mem.find(u8, tree.source[proto_start - 7 .. proto_start], "export") != null) {
                         try output.writeAll("pub extern ");
-                        try output.writeAll(tree.source[protoStart..protoEnd]);
+                        try output.writeAll(tree.source[proto_start..proto_end]);
                         try output.writeAll(";\n");
                     }
                 }
