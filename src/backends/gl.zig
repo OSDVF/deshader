@@ -2850,7 +2850,7 @@ pub export fn glBindTexture(target: gl.@"enum", texture: gl.uint) callconv(.c) v
     gl.BindTexture(target, texture);
     if (gl.GetError() == gl.NO_ERROR) {
         const c_state = state.getPtr(current.context) orelse return;
-        c_state.tex_target.put(common.allocator, @intCast(texture), target) catch {};
+        c_state.tex_target.put(common.allocator, @intCast(texture), target) catch allocationErrorLog();
     }
 }
 
@@ -2924,7 +2924,7 @@ pub export fn glTexImage2D(
         const c_state = state.getPtr(current.context) orelse return;
         var texture: gl.int = undefined;
         gl.GetIntegerv(gl.TEXTURE_BINDING_2D, (&texture)[0..1]);
-        c_state.tex_target.put(common.allocator, @intCast(texture), target) catch {};
+        c_state.tex_target.put(common.allocator, @intCast(texture), target) catch allocationErrorLog();
     }
 }
 
@@ -2950,7 +2950,7 @@ pub export fn glTexImage3D(
         const c_state = state.getPtr(current.context) orelse return;
         var texture: gl.int = undefined;
         gl.GetIntegerv(gl.TEXTURE_BINDING_3D, (&texture)[0..1]);
-        c_state.tex_target.put(common.allocator, @intCast(texture), target) catch {};
+        c_state.tex_target.put(common.allocator, @intCast(texture), target) catch allocationErrorLog();
     }
 }
 
@@ -2975,7 +2975,7 @@ pub export fn glTexSubImage2D(
         const c_state = state.getPtr(current.context) orelse return;
         var texture: gl.int = undefined;
         gl.GetIntegerv(gl.TEXTURE_BINDING_2D, (&texture)[0..1]);
-        c_state.tex_target.put(common.allocator, @intCast(texture), target) catch {};
+        c_state.tex_target.put(common.allocator, @intCast(texture), target) catch allocationErrorLog();
     }
 }
 
@@ -3002,7 +3002,7 @@ pub export fn glTexSubImage3D(
         const c_state = state.getPtr(current.context) orelse return;
         var texture: gl.int = undefined;
         gl.GetIntegerv(gl.TEXTURE_BINDING_3D, (&texture)[0..1]);
-        c_state.tex_target.put(common.allocator, @intCast(texture), target) catch {};
+        c_state.tex_target.put(common.allocator, @intCast(texture), target) catch allocationErrorLog();
     }
 }
 
@@ -3026,7 +3026,7 @@ pub export fn glTexImage1D(
         const c_state = state.getPtr(current.context) orelse return;
         var texture: gl.int = undefined;
         gl.GetIntegerv(gl.TEXTURE_BINDING_1D, (&texture)[0..1]);
-        c_state.tex_target.put(common.allocator, @intCast(texture), target) catch {};
+        c_state.tex_target.put(common.allocator, @intCast(texture), target) catch allocationErrorLog();
     }
 }
 
@@ -3048,7 +3048,7 @@ pub export fn glTexImage2DMultisample(
         const c_state = state.getPtr(current.context) orelse return;
         var texture: gl.int = undefined;
         gl.GetIntegerv(gl.TEXTURE_BINDING_2D_MULTISAMPLE, (&texture)[0..1]);
-        c_state.tex_target.put(common.allocator, @intCast(texture), target) catch {};
+        c_state.tex_target.put(common.allocator, @intCast(texture), target) catch allocationErrorLog();
     }
 }
 
@@ -3071,7 +3071,7 @@ pub export fn glTexImage3DMultisample(
         const c_state = state.getPtr(current.context) orelse return;
         var texture: gl.int = undefined;
         gl.GetIntegerv(gl.TEXTURE_BINDING_3D, (&texture)[0..1]);
-        c_state.tex_target.put(common.allocator, @intCast(texture), target) catch {};
+        c_state.tex_target.put(common.allocator, @intCast(texture), target) catch allocationErrorLog();
     }
 }
 
@@ -3095,7 +3095,7 @@ pub export fn glCompressedTexImage2D(
         const c_state = state.getPtr(current.context) orelse return;
         var texture: gl.int = undefined;
         gl.GetIntegerv(gl.TEXTURE_BINDING_2D, (&texture)[0..1]);
-        c_state.tex_target.put(common.allocator, @intCast(texture), target) catch {};
+        c_state.tex_target.put(common.allocator, @intCast(texture), target) catch allocationErrorLog();
     }
 }
 
@@ -3120,7 +3120,7 @@ pub export fn glCompressedTexImage3D(
         const c_state = state.getPtr(current.context) orelse return;
         var texture: gl.int = undefined;
         gl.GetIntegerv(gl.TEXTURE_BINDING_3D, (&texture)[0..1]);
-        c_state.tex_target.put(common.allocator, @intCast(texture), target) catch {};
+        c_state.tex_target.put(common.allocator, @intCast(texture), target) catch allocationErrorLog();
     }
 }
 
@@ -3145,7 +3145,7 @@ pub export fn glCompressedTexSubImage2D(
         const c_state = state.getPtr(current.context) orelse return;
         var texture: gl.int = undefined;
         gl.GetIntegerv(gl.TEXTURE_BINDING_2D, (&texture)[0..1]);
-        c_state.tex_target.put(common.allocator, @intCast(texture), target) catch {};
+        c_state.tex_target.put(common.allocator, @intCast(texture), target) catch allocationErrorLog();
     }
 }
 
@@ -3172,7 +3172,7 @@ pub export fn glCompressedTexSubImage3D(
         const c_state = state.getPtr(current.context) orelse return;
         var texture: gl.int = undefined;
         gl.GetIntegerv(gl.TEXTURE_BINDING_3D, (&texture)[0..1]);
-        c_state.tex_target.put(common.allocator, @intCast(texture), target) catch {};
+        c_state.tex_target.put(common.allocator, @intCast(texture), target) catch allocationErrorLog();
     }
 }
 
@@ -3240,7 +3240,7 @@ pub export fn glTexStorage1D(
         const c_state = state.getPtr(current.context) orelse return;
         var texture: gl.int = undefined;
         gl.GetIntegerv(gl.TEXTURE_BINDING_1D, (&texture)[0..1]);
-        c_state.tex_target.put(common.allocator, @intCast(texture), target) catch {};
+        c_state.tex_target.put(common.allocator, @intCast(texture), target) catch allocationErrorLog();
     }
 }
 
@@ -3261,7 +3261,7 @@ pub export fn glTexStorage2D(
         const c_state = state.getPtr(current.context) orelse return;
         var texture: gl.int = undefined;
         gl.GetIntegerv(gl.TEXTURE_BINDING_2D, (&texture)[0..1]);
-        c_state.tex_target.put(common.allocator, @intCast(texture), target) catch {};
+        c_state.tex_target.put(common.allocator, @intCast(texture), target) catch allocationErrorLog();
     }
 }
 
@@ -3283,7 +3283,7 @@ pub export fn glTexStorage3D(
         const c_state = state.getPtr(current.context) orelse return;
         var texture: gl.int = undefined;
         gl.GetIntegerv(gl.TEXTURE_BINDING_3D, (&texture)[0..1]);
-        c_state.tex_target.put(common.allocator, @intCast(texture), target) catch {};
+        c_state.tex_target.put(common.allocator, @intCast(texture), target) catch allocationErrorLog();
     }
 }
 
@@ -3305,7 +3305,7 @@ pub export fn glTexStorage2DMultisample(
         const c_state = state.getPtr(current.context) orelse return;
         var texture: gl.int = undefined;
         gl.GetIntegerv(gl.TEXTURE_BINDING_2D_MULTISAMPLE, (&texture)[0..1]);
-        c_state.tex_target.put(common.allocator, @intCast(texture), target) catch {};
+        c_state.tex_target.put(common.allocator, @intCast(texture), target) catch allocationErrorLog();
     }
 }
 
@@ -3328,7 +3328,7 @@ pub export fn glTexStorage3DMultisample(
         const c_state = state.getPtr(current.context) orelse return;
         var texture: gl.int = undefined;
         gl.GetIntegerv(gl.TEXTURE_BINDING_3D, (&texture)[0..1]);
-        c_state.tex_target.put(common.allocator, @intCast(texture), target) catch {};
+        c_state.tex_target.put(common.allocator, @intCast(texture), target) catch allocationErrorLog();
     }
 }
 
@@ -3974,6 +3974,7 @@ noinline fn dumpProcTableErrors(c_state: *ContextState) void {
     var stderr_buf: [1024]u8 = undefined;
     var stderr_writer = std.Io.File.stderr().writer(common.io, &stderr_buf);
     const stderr = &stderr_writer.interface;
+    // zlinter-disable no_swallow_error
     stderr.writeAll("\n") catch {};
     inline for (@typeInfo(gl.ProcTable).@"struct".fields) |decl| {
         const p = @field(c_state.proc_table, decl.name);
@@ -3985,6 +3986,7 @@ noinline fn dumpProcTableErrors(c_state: *ContextState) void {
         }
     }
     stderr.flush() catch {};
+    // zlinter-enable no_swallow_error
 }
 
 fn tagEvent(_: ?*const anyopaque, event: Frontend.ResourceLocator.TagEvent, _: std.mem.Allocator) anyerror!void {

@@ -34,6 +34,7 @@ else
 // zlinter-disable no_global_vars
 // zlinter-disable require_doc_comment
 // zlinter-disable declaration_naming
+// zlinter-disable function_naming
 pub const APIs = struct {
     pub const gl = if (builtin.os.tag == .windows) struct {
         pub const wgl = struct {
@@ -215,6 +216,7 @@ pub const APIs = struct {
     };
     pub var originalDlopen: ?*const fn (name: ?CString, mode: c_int) callconv(.c) ?*const anyopaque = null;
 };
+// zlinter-enable function_naming
 
 fn GlBackendUnion() type {
     const field_infos = std.meta.declarations(APIs.gl);
@@ -553,11 +555,11 @@ pub fn deinit() void {
 //
 // Gpahics API procedure loaders interception
 //
-pub fn LoaderInterceptor(interface: type, comptime loader: String) type {
+pub fn LoaderInterceptor(Interface: type, comptime loader: String) type {
     return struct {
         /// Generic loader interception function
         pub fn loaderReplacement(procedure: CString) callconv(.c) ?gl.PROC {
-            if (interface.loader == null) {
+            if (Interface.loader == null) {
                 log.err("Loader " ++ loader ++ " is not available", .{});
                 return null;
             }
@@ -569,7 +571,7 @@ pub fn LoaderInterceptor(interface: type, comptime loader: String) type {
                 }
                 return target.?;
             }
-            const original = interface.loader.?(procedure) orelse interface.lib.?.lookup(gl.PROC, span);
+            const original = Interface.loader.?(procedure) orelse Interface.lib.?.lookup(gl.PROC, span);
             if (options.logInterception) {
                 if (original) |_| {
                     log.debug("Found original {s}", .{procedure});

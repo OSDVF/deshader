@@ -46,3 +46,8 @@ echo "pre-commit: zig build lint (zlinter + zwanzig)..."
 run_piped zig build lint
 
 echo "pre-commit: lint passed"
+
+echo "pre-commit: betterleaks"
+run_piped betterleaks git --ignore-file .betterleaksignore -v .
+
+echo "pre-commit: betterleaks passed"
