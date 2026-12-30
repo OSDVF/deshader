@@ -6,6 +6,7 @@ const log = @import("log.zig").deshader_log;
 ///
 /// When `Async` is true, events are queued will wait to be processed by `processQueue`.
 /// Otherwise, events are processed immediately by all listeners.
+// zlinter-disable-next-line function_naming - Async can be TitleCase to not mess with Zig's async
 pub fn EventDispatcher(Event: type, comptime Async: bool) type {
     return struct {
         allocator: std.mem.Allocator,

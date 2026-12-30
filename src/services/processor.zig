@@ -278,6 +278,7 @@ pub const Config = struct {
         /// Not really a support flag, but an option for the preprocessor to not include any source file multiple times.
         all_once: bool,
 
+        // zlinter-disable-next-liine field_naming - Names are shorter than 3 chars because md is markdown
         pub const Format = enum { json, md };
 
         pub fn formatMd(self: @This(), writer: *std.Io.Writer) std.Io.Writer.Error!void {
@@ -392,10 +393,10 @@ pub fn deinit(self: *@This()) void {
     self.arena.deinit();
 }
 
-fn findDirectParent(tag: analyzer.parse.Tag, tree: analyzer.parse.Tree, node: NodeId, extractor: type) ?extractor {
+fn findDirectParent(tag: analyzer.parse.Tag, tree: analyzer.parse.Tree, node: NodeId, Extractor: type) ?Extractor {
     const parent = tree.parent(node) orelse return null;
     if (tree.tag(parent) == tag) {
-        return extractor.extract(tree, parent);
+        return Extractor.extract(tree, parent);
     }
     return null;
 }
@@ -2170,7 +2171,7 @@ pub const OutputStorage = struct {
             }
 
             /// Converts this GLSL format to Zig data type (vectors are interpreted as arrays)
-            pub fn toType(comptime self: @This()) type {
+            pub fn ToType(comptime self: @This()) type {
                 return switch (self) {
                     .@"1U8", .@"1I8", .@"1F8", .@"1U16", .@"1I16", .@"1F16", .@"1U32", .@"1I32", .@"1F32" => self.BaseType(),
                     .@"2U8", .@"2I8", .@"2F8", .@"2U16", .@"2I16", .@"2F16", .@"2U32", .@"2I32", .@"2F32" => [2]self.BaseType(),

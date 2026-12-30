@@ -9,10 +9,10 @@
 const std = @import("std");
 
 /// Duplicates a slice of slices using the given allocator.
-pub fn dupeSliceOfSlices(alloc: std.mem.Allocator, t: type, input: []const []const t) ![]const []const t {
-    var result = try alloc.alloc([]const t, input.len);
+pub fn dupeSliceOfSlices(alloc: std.mem.Allocator, T: type, input: []const []const T) ![]const []const T {
+    var result = try alloc.alloc([]const T, input.len);
     for (0..input.len) |i| {
-        result[i] = try alloc.dupe(t, input[i]);
+        result[i] = try alloc.dupe(T, input[i]);
     }
     return result;
 }

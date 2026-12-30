@@ -635,10 +635,10 @@ fn stringToBool(val: ?String) bool {
     return val != null and (std.ascii.eqlIgnoreCase(val.?, "true") or (val.?.len == 1 and val.?[0] == '1'));
 }
 
-fn getInnerType(t: type) struct { Type: type, is_optional: bool } {
-    return switch (@typeInfo(t)) {
-        .optional => |opt| .{ .Type = opt.child, .is_optional = true },
-        else => .{ .Type = t, .is_optional = false },
+fn getInnerType(T: type) struct { type: type, is_optional: bool } {
+    return switch (@typeInfo(T)) {
+        .optional => |opt| .{ .type = opt.child, .is_optional = true },
+        else => .{ .type = T, .is_optional = false },
     };
 }
 
@@ -753,31 +753,31 @@ pub fn hasClient(self: @This()) bool {
 fn parseValue(T: type, value: ?String, allocator: std.mem.Allocator) !T {
     const inner = getInnerType(T);
     if (value) |v| {
-        return switch (@typeInfo(inner.Type)) {
+        return switch (@typeInfo(inner.type)) {
             .bool => std.ascii.eqlIgnoreCase(v, "true") or
                 std.ascii.eqlIgnoreCase(v, "on") or
                 std.mem.eql(u8, v, "1"),
 
-            .float => std.fmt.parseFloat(inner.Type, v),
+            .float => std.fmt.parseFloat(inner.type, v),
 
-            .int => try std.fmt.parseInt(inner.Type, v, 0),
+            .int => try std.fmt.parseInt(inner.type, v, 0),
 
             .array, .pointer => {
                 if (log_parsing) {
                     common.log.debug("Parsing array/pointer {x}: {s}", .{ @intFromPtr(v.ptr), v });
                 }
-                if (std.meta.Child(inner.Type) == u8) {
+                if (std.meta.Child(inner.type) == u8) {
                     // Probably string
                     return v;
                 } else {
-                    return try std.json.parseFromSliceLeaky(inner.Type, allocator, v, .{});
+                    return try std.json.parseFromSliceLeaky(inner.type, allocator, v, .{});
                 }
             },
-            .@"enum" => if (std.meta.stringToEnum(inner.Type, v)) |e| e else return error.InvalidEnumValue,
+            .@"enum" => if (std.meta.stringToEnum(inner.type, v)) |e| e else return error.InvalidEnumValue,
 
             // JSON
-            .@"struct" => try std.json.parseFromSliceLeaky(inner.Type, allocator, v, .{ .ignore_unknown_fields = true }),
-            else => @compileError("Unsupported type for command parameter " ++ @typeName(inner.Type)),
+            .@"struct" => try std.json.parseFromSliceLeaky(inner.type, allocator, v, .{ .ignore_unknown_fields = true }),
+            else => @compileError("Unsupported type for command parameter " ++ @typeName(inner.type)),
         };
     } else {
         if (inner.is_optional) {
@@ -802,7 +802,7 @@ fn parseArgs(R: type, args: ?ArgumentsMap) !Result(R) {
     const result_type = getInnerType(R);
     if (args) |sure_args| {
         // zlinter-disable-next-line no_unsafe_undefined - will be filled in the inline for loop
-        var result_payload: result_type.Type = undefined;
+        var result_payload: result_type.type = undefined;
         if (sure_args.count() == 0) {
             if (result_type.is_optional) {
                 return null;
@@ -810,7 +810,7 @@ fn parseArgs(R: type, args: ?ArgumentsMap) !Result(R) {
                 return error.WrongParameters;
             }
         }
-        const fields_info = @typeInfo(result_type.Type).@"struct";
+        const fields_info = @typeInfo(result_type.type).@"struct";
         inline for (fields_info.field_names, fields_info.field_types) |field_name, field_type| {
             if (log_parsing) {
                 common.log.debug("Parsing field: {s}", .{field_name});

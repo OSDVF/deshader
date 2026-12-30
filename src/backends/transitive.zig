@@ -26,7 +26,7 @@ const String = []const u8;
 pub const transitive_symbols = struct {
     const transitive_procs = @import("transitive_exports");
 
-    pub fn createCBackendTrampoline(target: anytype) type {
+    pub fn CBackendTrampoline(target: anytype) type {
         // Trampoline generator
         return struct { // Captures `target`
             pub fn intercepted() callconv(.naked) noreturn { // Naked trampoline preserves caller arguments
@@ -47,7 +47,7 @@ pub const transitive_symbols = struct {
             }
         };
     }
-    pub fn createTrampoline(target: anytype) type {
+    pub fn Trampoline(target: anytype) type {
         // Trampoline generator
         return struct { // Captures `target`
             pub fn intercepted() callconv(.naked) noreturn { // Naked trampoline preserves caller arguments
@@ -101,9 +101,9 @@ pub const transitive_symbols = struct {
                     }
                     if (options.otype != .none) {
                         const symbol = if (options.otype != .default and builtin.target.cpu.arch == .x86_64) //
-                            createCBackendTrampoline(&@field(transitive_procs, symbol_name)).intercepted
+                            CBackendTrampoline(&@field(transitive_procs, symbol_name)).intercepted
                         else
-                            createTrampoline(&@field(transitive_procs, symbol_name)).intercepted;
+                            Trampoline(&@field(transitive_procs, symbol_name)).intercepted;
                         @export(&symbol, .{ .name = symbol_name });
                     }
                     defer i += 1;

@@ -263,8 +263,8 @@ pub fn Storage(comptime config: struct { stored: type, nested: type, container: 
         /// Conditional alias dispatching listing requests between non-nested and nested implementations.
         pub const list = if (Nested == void) not_nested.list else nested.list;
 
-        fn getInnerType(t: type) type {
-            var result = t;
+        fn InnerType(T: type) type {
+            var result = T;
             while (@as(?std.lang.Type.Pointer, switch (@typeInfo(result)) {
                 .pointer => |ptr| ptr,
                 else => null,
@@ -284,7 +284,7 @@ pub fn Storage(comptime config: struct { stored: type, nested: type, container: 
                 while (it.next()) |val_or_list| {
                     if (is_parted) {
                         for (val_or_list.*.parts.items) |*val| {
-                            const deinit_fn = getInnerType(Stored).deinit;
+                            const deinit_fn = InnerType(Stored).deinit;
                             const args_with_this = .{val} ++ args;
                             if (@typeInfo(@TypeOf(deinit_fn)).@"fn".return_type == void) {
                                 @call(.auto, deinit_fn, args_with_this);
@@ -294,7 +294,7 @@ pub fn Storage(comptime config: struct { stored: type, nested: type, container: 
                         }
                         val_or_list.*.deinit();
                     } else {
-                        const deinit_fn = getInnerType(Stored).deinit;
+                        const deinit_fn = InnerType(Stored).deinit;
                         const args_with_this = .{val_or_list.*} ++ args;
                         if (@typeInfo(@TypeOf(deinit_fn)).@"fn".return_type == void) {
                             @call(.auto, deinit_fn, args_with_this);

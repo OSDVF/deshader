@@ -368,8 +368,7 @@ pub export fn deshaderVersion(output: ?*[*:0]const u8) callconv(.c) void {
 //
 
 //#region Startup logic
-// zlinter-disable-next-line function_naming - DllMain is a Windows API function
-// zlinter-disable-next-line require_doc_comment
+// zlinter-disable-next-line function_naming require_doc_comment - DllMain is a Windows API function
 pub fn DllMain(
     instance: std.os.windows.HINSTANCE,
     reason: std.os.windows.DWORD,
@@ -495,12 +494,14 @@ fn parseConfigAlloc(uri: ?String, default: String, default_port: u16) !Commands.
     const parsed = if (uri) |u|
         std.Uri.parse(u) catch std.Uri.parseAfterScheme(std.mem.sliceTo(default, ':'), u) catch fallback: {
             log.err("Invalid URI: {s}", .{u});
+            // zlinter-disable-next-line no_swallow_error - default hardcoded URL should always be parseable
             break :fallback std.Uri.parse(default) catch unreachable;
         }
     else
         std.Uri.parse(default) catch unreachable;
     return .{
         .host = try common.allocator.print("{}", .{
+            // zlinter-disable-next-line no_swallow_error - default hardcoded URL should always be parseable
             std.fmt.alt(parsed.host orelse (std.Uri.parse(default) catch unreachable).host.?, .formatRaw),
         }),
         .port = parsed.port orelse default_port,

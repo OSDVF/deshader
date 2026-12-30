@@ -1355,8 +1355,8 @@ fn linkGlew(
     }
 }
 
-fn winepath(alloc: std.mem.Allocator, io: std.Io, path: String, toWindows: bool) !String {
-    const result = try std.process.run(alloc, io, .{ .argv = &.{ "winepath", if (toWindows) "-w" else "-u", path } });
+fn winepath(alloc: std.mem.Allocator, io: std.Io, path: String, to_windows: bool) !String {
+    const result = try std.process.run(alloc, io, .{ .argv = &.{ "winepath", if (to_windows) "-w" else "-u", path } });
     if (result.term == .exited) {
         if (result.term.exited == 0) {
             return std.mem.trim(u8, result.stdout, " \n\t");

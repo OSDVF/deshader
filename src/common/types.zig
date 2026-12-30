@@ -8,6 +8,6 @@ pub fn convert(from: anytype, to: anytype) @TypeOf(to) {
 }
 
 /// Returns the error set of a function's return type.
-pub fn FnErrorSet(f: type) type {
-    return @typeInfo(@typeInfo(f).@"fn".return_type.?).error_union.error_set;
+pub fn FnErrorSet(F: type) type {
+    return @typeInfo(@typeInfo(F).@"fn".return_type.?).error_union.error_set;
 }

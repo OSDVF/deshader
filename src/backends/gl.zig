@@ -3731,12 +3731,12 @@ pub fn isProcLoaded(comptime proc: String) bool {
     return if (state.getPtr(current.context)) |s| @intFromPtr(@field(s.proc_table, proc)) != 0 else false;
 }
 
-fn VoidOrOptional(t: type) type {
-    return if (t == void) void else ?t;
+fn VoidOrOptional(T: type) type {
+    return if (T == void) void else ?T;
 }
 
-fn voidOrNull(t: type) if (t == void) void else null {
-    if (t != void) return null;
+fn voidOrNull(T: type) if (T == void) void else null {
+    if (T != void) return null;
 }
 
 fn ReturnType(t: anytype) type {

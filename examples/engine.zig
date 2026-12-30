@@ -94,9 +94,9 @@ pub fn glDebugMessageCallback(
     severity: gl.@"enum",
     length: gl.sizei,
     message: [*:0]const gl.char,
-    userParam: ?*const anyopaque,
+    user_param: ?*const anyopaque,
 ) callconv(gl.APIENTRY) void {
-    _ = userParam;
+    _ = user_param;
     _ = length;
     const source_string = switch (source) {
         gl.DEBUG_SOURCE_API => "API",
